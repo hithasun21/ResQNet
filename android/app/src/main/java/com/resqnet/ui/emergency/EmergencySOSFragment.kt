@@ -1,0 +1,93 @@
+package com.resqnet.ui.emergency
+
+import android.os.Bundle
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import androidx.core.view.isVisible
+import androidx.fragment.app.Fragment
+import androidx.fragment.app.viewModels
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import com.resqnet.databinding.FragmentEmergencySosBinding
+import com.resqnet.viewmodel.MainViewModel
+import kotlinx.coroutines.launch
+
+/** Emergency SOS screen with large trigger button and status indicators. */
+class EmergencySOSFragment : Fragment() {
+
+    private var _binding: FragmentEmergencySosBinding? = null
+    private val binding get() = _binding!!
+    private val viewModel: MainViewModel by viewModels()
+
+    override fun onCreateView(
+        inflater: LayoutInflater,
+        container: ViewGroup?,
+        savedInstanceState: Bundle?
+    ): View {
+        _binding = FragmentEmergencySosBinding.inflate(inflater, container, false)
+        return binding.root
+    }
+
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        super.onViewCreated(view, savedInstanceState)
+
+        binding.btnSOS.setOnClickListener {
+            viewModel.triggerManualSOS()
+        }
+
+        viewModel.sosState.observe(viewLifecycleOwner) { state ->
+            when (state) {
+                is MainViewModel.SosUiState.Idle -> {
+                    binding.progressSOS.isVisible = false
+                    binding.tvSOSStatus.text = "Ready"
+                }
+                is MainViewModel.SosUiState.Sending -> {
+                    binding.progressSOS.isVisible = true
+                    binding.tvSOSStatus.text = "Transmitting SOS..."
+                }
+                is MainViewModel.SosUiState.Success -> {
+                    binding.progressSOS.isVisible = false
+                    binding.tvSOSStatus.text = "SOS Sent: ${state.messageId.take(8)}"
+                    viewModel.checkAcknowledgement(state.messageId)
+                }
+                is MainViewModel.SosUiState.Queued -> {
+                    binding.progressSOS.isVisible = false
+                    binding.tvSOSStatus.text = "Queued (DTN): ${state.messageId.take(8)}"
+                }
+                is MainViewModel.SosUiState.Failed -> {
+                    binding.progressSOS.isVisible = false
+                    binding.tvSOSStatus.text = "Failed: ${state.error}"
+                }
+                null -> {}
+            }
+        }
+
+        viewModel.ackMessage.observe(viewLifecycleOwner) { ack ->
+            binding.tvAcknowledgement.isVisible = ack != null
+            binding.tvAcknowledgement.text = ack ?: ""
+        }
+
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                viewModel.connectionState.collect { state ->
+                    binding.tvMeshCount.text = "Mesh Nodes: ${state.meshPeerCount}"
+                    binding.tvGpsStatus.text = if (state.gpsEnabled) "GPS: Active" else "GPS: Acquiring..."
+                    binding.tvOfflineMode.isVisible = !state.hasInternet
+                    binding.tvConnectionMode.text = when (state.transmissionMode) {
+                        com.resqnet.models.TransmissionMode.MESH_ONLY -> "Mode: Offline Mesh"
+                        com.resqnet.models.TransmissionMode.INTERNET_GATEWAY -> "Mode: Internet Gateway"
+                        com.resqnet.models.TransmissionMode.HYBRID -> "Mode: Hybrid"
+                    }
+                    binding.tvPendingPackets.text = "Pending: ${state.pendingPacketCount}"
+                }
+            }
+        }
+    }
+
+    override fun onDestroyView() {
+        super.onDestroyView()
+        _binding = null
+    }
+}

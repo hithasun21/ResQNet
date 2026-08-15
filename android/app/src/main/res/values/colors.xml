@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="emergency_red">#FF3B30</color>
+    <color name="emergency_red_dark">#C62828</color>
+    <color name="background_dark">#0D1117</color>
+    <color name="surface_dark">#161B22</color>
+    <color name="text_primary">#F0F6FC</color>
+    <color name="text_secondary">#8B949E</color>
+    <color name="status_green">#3FB950</color>
+    <color name="status_amber">#D29922</color>
+    <color name="status_offline">#F85149</color>
+</resources>

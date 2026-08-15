@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:id="@+id/nav_sos" android:title="@string/sos_button" android:icon="@android:drawable/ic_dialog_alert" />
+    <item android:id="@+id/nav_mesh" android:title="@string/mesh_monitor" android:icon="@android:drawable/ic_menu_share" />
+    <item android:id="@+id/nav_logs" android:title="@string/packet_logs" android:icon="@android:drawable/ic_menu_info_details" />
+    <item android:id="@+id/nav_history" android:title="@string/history" android:icon="@android:drawable/ic_menu_recent_history" />
+    <item android:id="@+id/nav_settings" android:title="@string/settings" android:icon="@android:drawable/ic_menu_preferences" />
+</menu>

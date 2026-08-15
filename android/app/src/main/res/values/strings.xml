@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">ResQNet</string>
+    <string name="sos_button">SOS</string>
+    <string name="mesh_monitor">Mesh Network</string>
+    <string name="packet_logs">Packet Logs</string>
+    <string name="history">History</string>
+    <string name="settings">Settings</string>
+    <string name="offline_mode">OFFLINE MESH MODE</string>
+    <string name="channel_mesh">ResQNet Mesh Service</string>
+</resources>
