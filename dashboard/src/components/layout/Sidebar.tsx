@@ -5,10 +5,6 @@ import { usePathname } from "next/navigation";
 import {
   LayoutDashboard,
   Map,
-  Radio,
-  Activity,
-  History,
-  Settings,
 } from "lucide-react";
 
 const menu = [
@@ -21,26 +17,6 @@ const menu = [
     title: "Live Map",
     icon: Map,
     href: "/map",
-  },
-  {
-    title: "Mesh Network",
-    icon: Radio,
-    href: "/mesh",
-  },
-  {
-    title: "Analytics",
-    icon: Activity,
-    href: "/analytics",
-  },
-  {
-    title: "History",
-    icon: History,
-    href: "/history",
-  },
-  {
-    title: "Settings",
-    icon: Settings,
-    href: "/settings",
   },
 ];
 

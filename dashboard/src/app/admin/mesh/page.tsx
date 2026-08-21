@@ -3,7 +3,7 @@ import MeshOverview from "@/components/mesh/MeshOverview";
 import MeshTopology from "@/components/mesh/MeshTopology";
 import NodeTable from "@/components/mesh/NodeTable";
 
-export default function MeshPage() {
+export default function AdminMeshPage() {
   return (
     <MainLayout>
       <div className="space-y-8">
@@ -20,13 +20,13 @@ export default function MeshPage() {
           </p>
         </div>
 
-        {/* Overview */}
+        {/* Mesh Overview */}
         <MeshOverview />
 
-        {/* Topology */}
+        {/* Network Topology */}
         <MeshTopology />
 
-        {/* Nodes */}
+        {/* Connected Nodes */}
         <NodeTable />
 
       </div>
