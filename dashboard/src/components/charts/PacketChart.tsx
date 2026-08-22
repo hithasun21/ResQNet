@@ -1,8 +1,9 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import {
-  LineChart,
-  Line,
+  BarChart,
+  Bar,
   XAxis,
   YAxis,
   Tooltip,
@@ -10,42 +11,137 @@ import {
   CartesianGrid,
 } from "recharts";
 
-const data = [
-  { time: "10:00", packets: 35 },
-  { time: "10:05", packets: 42 },
-  { time: "10:10", packets: 56 },
-  { time: "10:15", packets: 38 },
-  { time: "10:20", packets: 72 },
-  { time: "10:25", packets: 61 },
-  { time: "10:30", packets: 88 },
-];
+interface PacketAnalytics {
+  total_packets: number;
+  delivered_packets: number;
+  dropped_packets: number;
+  packet_delivery_ratio: number;
+  packet_drop_ratio: number;
+}
 
 export default function PacketChart() {
+  const [analytics, setAnalytics] = useState<PacketAnalytics | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    const fetchPacketAnalytics = async () => {
+      try {
+        const response = await fetch(
+          `${process.env.NEXT_PUBLIC_API_URL}/packet-analytics`
+        );
+
+        if (!response.ok) {
+          throw new Error("Failed to fetch packet analytics");
+        }
+
+        const data: PacketAnalytics = await response.json();
+
+        setAnalytics(data);
+      } catch (err) {
+        console.error("Packet analytics error:", err);
+        setError("Unable to load packet analytics.");
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    fetchPacketAnalytics();
+  }, []);
+
+  if (loading) {
+    return (
+      <div className="bg-white rounded-xl shadow-md p-6">
+        <h2 className="text-xl font-semibold mb-4">
+          Packet Activity
+        </h2>
+
+        <p className="text-gray-500">
+          Loading packet analytics...
+        </p>
+      </div>
+    );
+  }
+
+  if (error || !analytics) {
+    return (
+      <div className="bg-white rounded-xl shadow-md p-6">
+        <h2 className="text-xl font-semibold mb-4">
+          Packet Activity
+        </h2>
+
+        <p className="text-red-500">
+          {error || "No analytics data available."}
+        </p>
+      </div>
+    );
+  }
+
+  const chartData = [
+    {
+      name: "Total",
+      packets: analytics.total_packets,
+    },
+    {
+      name: "Delivered",
+      packets: analytics.delivered_packets,
+    },
+    {
+      name: "Dropped",
+      packets: analytics.dropped_packets,
+    },
+  ];
+
   return (
     <div className="bg-white rounded-xl shadow-md p-6">
 
-      <h2 className="text-xl font-semibold mb-4">
+      <h2 className="text-xl font-semibold mb-6">
         Packet Activity
       </h2>
 
       <ResponsiveContainer width="100%" height={300}>
-        <LineChart data={data}>
+        <BarChart data={chartData}>
+
           <CartesianGrid strokeDasharray="3 3" />
 
-          <XAxis dataKey="time" />
+          <XAxis dataKey="name" />
 
           <YAxis />
 
           <Tooltip />
 
-          <Line
-            type="monotone"
+          <Bar
             dataKey="packets"
-            stroke="#2563eb"
-            strokeWidth={3}
+            fill="#2563eb"
+            radius={[6, 6, 0, 0]}
           />
-        </LineChart>
+
+        </BarChart>
       </ResponsiveContainer>
+
+      <div className="grid grid-cols-2 gap-4 mt-6">
+
+        <div className="bg-slate-50 rounded-lg p-4">
+          <p className="text-sm text-gray-500">
+            Delivery Ratio
+          </p>
+
+          <p className="text-2xl font-bold text-green-600">
+            {(analytics.packet_delivery_ratio * 100).toFixed(2)}%
+          </p>
+        </div>
+
+        <div className="bg-slate-50 rounded-lg p-4">
+          <p className="text-sm text-gray-500">
+            Drop Ratio
+          </p>
+
+          <p className="text-2xl font-bold text-red-600">
+            {(analytics.packet_drop_ratio * 100).toFixed(2)}%
+          </p>
+        </div>
+
+      </div>
 
     </div>
   );

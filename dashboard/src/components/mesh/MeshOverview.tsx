@@ -1,68 +1,140 @@
+"use client";
+
+import { useEffect, useState } from "react";
 import {
-  Radio,
-  Wifi,
+  Send,
+  CheckCircle,
+  XCircle,
   Activity,
-  Server,
 } from "lucide-react";
 
-const stats = [
-  {
-    title: "Active Nodes",
-    value: "127",
-    description: "Devices currently participating",
-    icon: Radio,
-    color: "text-green-600",
-  },
-  {
-    title: "Gateway Devices",
-    value: "9",
-    description: "Internet-connected gateways",
-    icon: Server,
-    color: "text-blue-600",
-  },
-  {
-    title: "Network Health",
-    value: "96%",
-    description: "Overall mesh connectivity",
-    icon: Activity,
-    color: "text-purple-600",
-  },
-  {
-    title: "Connected Peers",
-    value: "342",
-    description: "Active peer-to-peer links",
-    icon: Wifi,
-    color: "text-orange-600",
-  },
-];
+interface LivePacketStats {
+  sent: number;
+  delivered: number;
+  dropped: number;
+  packet_loss: number;
+}
 
 export default function MeshOverview() {
+  const [stats, setStats] = useState<LivePacketStats | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    const fetchLivePackets = async () => {
+      try {
+        const response = await fetch(
+          `${process.env.NEXT_PUBLIC_API_URL}/live-packets`
+        );
+
+        if (!response.ok) {
+          throw new Error("Failed to fetch live packet statistics");
+        }
+
+        const data: LivePacketStats = await response.json();
+
+        setStats(data);
+      } catch (err) {
+        console.error("Live packet error:", err);
+        setError("Unable to load mesh network statistics.");
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    fetchLivePackets();
+  }, []);
+
+  if (loading) {
+    return (
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-6">
+        {[1, 2, 3, 4].map((item) => (
+          <div
+            key={item}
+            className="bg-white rounded-2xl shadow p-6"
+          >
+            <p className="text-gray-500">
+              Loading...
+            </p>
+          </div>
+        ))}
+      </div>
+    );
+  }
+
+  if (error || !stats) {
+    return (
+      <div className="bg-white rounded-2xl shadow p-6">
+        <p className="text-red-500">
+          {error || "No mesh statistics available."}
+        </p>
+      </div>
+    );
+  }
+
+  const networkHealth = 100 - stats.packet_loss;
+
+  const cards = [
+    {
+      title: "Packets Sent",
+      value: stats.sent,
+      description: "Packets transmitted through the mesh",
+      icon: Send,
+      color: "text-blue-600",
+    },
+    {
+      title: "Packets Delivered",
+      value: stats.delivered,
+      description: "Packets successfully delivered",
+      icon: CheckCircle,
+      color: "text-green-600",
+    },
+    {
+      title: "Packets Dropped",
+      value: stats.dropped,
+      description: "Packets lost during transmission",
+      icon: XCircle,
+      color: "text-red-600",
+    },
+    {
+      title: "Network Health",
+      value: `${networkHealth.toFixed(2)}%`,
+      description: "Based on current packet loss",
+      icon: Activity,
+      color: "text-purple-600",
+    },
+  ];
+
   return (
     <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-6">
-      {stats.map((stat) => {
-        const Icon = stat.icon;
+      {cards.map((card) => {
+        const Icon = card.icon;
 
         return (
           <div
-            key={stat.title}
+            key={card.title}
             className="bg-white rounded-2xl shadow p-6"
           >
             <div className="flex items-center justify-between">
+
               <div>
                 <p className="text-sm text-gray-500">
-                  {stat.title}
+                  {card.title}
                 </p>
 
                 <p className="text-3xl font-bold mt-2">
-                  {stat.value}
+                  {card.value}
                 </p>
               </div>
 
-              <Icon className={`w-8 h-8 ${stat.color}`} />
+              <Icon
+                className={`w-8 h-8 ${card.color}`}
+              />
+
             </div>
 
             <p className="text-xs text-gray-400 mt-4">
-              {stat.description}
+              {card.description}
             </p>
           </div>
         );
