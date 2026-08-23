@@ -1,6 +1,7 @@
 package com.resqnet
 
 import android.app.Application
+import com.resqnet.api.ApiClient
 import com.resqnet.data.LocationRepository
 import com.resqnet.database.ResQNetDatabase
 import com.resqnet.mesh.MeshForwardingEngine
@@ -18,26 +19,41 @@ class ResQNetApplication : Application() {
 
     lateinit var database: ResQNetDatabase
         private set
+
     lateinit var connectivityMonitor: ConnectivityMonitor
         private set
+
     lateinit var locationRepository: LocationRepository
         private set
+
     lateinit var meshRepository: MeshRepository
         private set
+
     lateinit var sosRepository: SOSRepository
         private set
+
     lateinit var analyticsRepository: AnalyticsRepository
         private set
 
     override fun onCreate() {
         super.onCreate()
+
+        ApiClient.initialize(this)
+
         database = ResQNetDatabase.getInstance(this)
-        connectivityMonitor = ConnectivityMonitor(this).also { it.start() }
+
+        connectivityMonitor = ConnectivityMonitor(this).also {
+            it.start()
+        }
+
         locationRepository = LocationRepository(this)
 
         val forwardingEngine = MeshForwardingEngine(this)
+
+        lateinit var meshRepositoryReference: MeshRepository
+
         val socketManager = MeshSocketManager { packet, peerHost ->
-            meshRepository.handleIncomingPacket(packet, peerHost)
+            meshRepositoryReference.handleIncomingPacket(packet, peerHost)
         }
 
         val dtnQueueManager = DtnQueueManager(
@@ -53,7 +69,7 @@ class ResQNetApplication : Application() {
             locationRepository = locationRepository
         )
 
-        meshRepository = MeshRepository(
+        meshRepositoryReference = MeshRepository(
             context = this,
             database = database,
             sosRepository = sosRepository,
@@ -63,11 +79,18 @@ class ResQNetApplication : Application() {
             forwardingEngine = forwardingEngine
         )
 
-        analyticsRepository = AnalyticsRepository(this, database)
+        meshRepository = meshRepositoryReference
+
+        analyticsRepository = AnalyticsRepository(
+            this,
+            database
+        )
+
         com.resqnet.utils.NotificationHelper.createChannels(this)
     }
 
     companion object {
-        fun get(app: Application): ResQNetApplication = app as ResQNetApplication
+        fun get(app: Application): ResQNetApplication =
+            app as ResQNetApplication
     }
 }

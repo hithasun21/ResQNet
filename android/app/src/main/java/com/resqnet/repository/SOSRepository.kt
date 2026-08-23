@@ -2,6 +2,7 @@ package com.resqnet.repository
 
 import android.content.Context
 import com.resqnet.api.ApiClient
+import com.resqnet.api.dto.LocationDto
 import com.resqnet.api.dto.SendSOSRequest
 import com.resqnet.data.DisasterContextService
 import com.resqnet.data.DisasterContextServiceImpl
@@ -20,7 +21,8 @@ import kotlinx.coroutines.flow.Flow
 import java.util.UUID
 
 /**
- * Repository for SOS alert lifecycle: create, store, mesh transmit, cloud sync.
+ * Repository for SOS alert lifecycle:
+ * create, store, mesh transmit and cloud sync.
  */
 class SOSRepository(
     private val context: Context,
@@ -29,6 +31,7 @@ class SOSRepository(
     private val locationRepository: LocationRepository,
     private val disasterContextService: DisasterContextService = DisasterContextServiceImpl()
 ) {
+
     private val sosDao = database.sosPacketDao()
     private val packetLogDao = database.packetLogDao()
     private val deviceId = DeviceIdProvider.getDeviceId(context)
@@ -37,19 +40,24 @@ class SOSRepository(
         sosDao.observeAll()
 
     /**
-     * Creates and persists SOS packet, enqueues for DTN/mesh, returns result state.
+     * Creates and persists an SOS packet, then enqueues it
+     * for DTN / mesh transmission.
      */
     suspend fun triggerSOS(
         priority: PacketPriority = PacketPriority.HIGH,
         voiceDetected: Boolean = false,
         silentMode: Boolean = false
     ): Result<MeshPacket> {
+
         val location = locationRepository.getLastLocation()
             ?: return Result.failure(Exception("GPS location unavailable"))
 
         val contextResult = disasterContextService.fetchContext(
-            location.latitude, location.longitude, deviceId
+            location.latitude,
+            location.longitude,
+            deviceId
         )
+
         val riskScore = contextResult.getOrNull()?.riskScore ?: 0.5f
 
         val packet = MeshPacket(
@@ -71,54 +79,119 @@ class SOSRepository(
             silentMode = silentMode,
             accuracyMeters = location.accuracyMeters,
             routePath = listOf(deviceId)
-        ).let { it.copy(payloadHash = PacketHasher.hash(it)) }
+        ).let {
+            it.copy(payloadHash = PacketHasher.hash(it))
+        }
 
         val entity = EntityMappers.meshPacketToEntity(packet, "PENDING")
+
         sosDao.insert(entity)
         dtnQueueManager.enqueue(packet)
-        logEvent(packet.messageId, "CREATED", "SOS triggered", 0)
+
+        logEvent(
+            packet.messageId,
+            "CREATED",
+            "SOS triggered",
+            packet.hopCount
+        )
 
         return Result.success(packet)
     }
 
-    suspend fun updateTransmissionStatus(messageId: String, status: String) {
+    suspend fun updateTransmissionStatus(
+        messageId: String,
+        status: String
+    ) {
         sosDao.updateStatus(messageId, status)
     }
 
+    /**
+     * Sends ONLY the required SOS information to FastAPI.
+     *
+     * Payload:
+     * message_id
+     * disaster_type
+     * priority
+     * timestamp
+     * voice_detected
+     * ttl
+     * hop_count
+     * location
+     */
     suspend fun syncToCloud(packet: MeshPacket): Boolean {
+
         val request = SendSOSRequest(
             messageId = packet.messageId,
-            timestamp = packet.timestamp,
-            latitude = packet.latitude,
-            longitude = packet.longitude,
-            deviceId = packet.deviceId,
-            hopCount = packet.hopCount,
-            ttl = packet.ttl,
+
+            disasterType = "SOS",
+
             priority = packet.priority,
-            batteryLevel = packet.batteryLevel,
-            signalStrength = packet.signalStrength,
+
+            timestamp = packet.timestamp,
+
             voiceDetected = packet.voiceDetected,
-            disasterRiskScore = packet.disasterRiskScore,
-            routePath = packet.routePath,
-            accuracyMeters = packet.accuracyMeters
+
+            ttl = packet.ttl,
+
+            hopCount = packet.hopCount,
+
+            location = LocationDto(
+                latitude = packet.latitude,
+                longitude = packet.longitude
+            )
         )
+
         return try {
+
             val response = ApiClient.apiService.sendSOS(request)
+
             if (response.isSuccessful) {
-                updateTransmissionStatus(packet.messageId, "SENT_CLOUD")
-                logEvent(packet.messageId, "SENT", "Cloud sync success", packet.hopCount)
+
+                updateTransmissionStatus(
+                    packet.messageId,
+                    "SENT_CLOUD"
+                )
+
+                logEvent(
+                    packet.messageId,
+                    "SENT",
+                    "Cloud sync success",
+                    packet.hopCount
+                )
+
                 true
+
             } else {
-                logEvent(packet.messageId, "DROPPED", "Cloud sync failed: ${response.code()}", packet.hopCount)
+
+                logEvent(
+                    packet.messageId,
+                    "DROPPED",
+                    "Cloud sync failed: ${response.code()}",
+                    packet.hopCount
+                )
+
                 false
             }
+
         } catch (e: Exception) {
-            logEvent(packet.messageId, "DROPPED", "Cloud error: ${e.message}", packet.hopCount)
+
+            logEvent(
+                packet.messageId,
+                "DROPPED",
+                "Cloud error: ${e.message}",
+                packet.hopCount
+            )
+
             false
         }
     }
 
-    private suspend fun logEvent(messageId: String, type: String, reason: String, hop: Int) {
+    private suspend fun logEvent(
+        messageId: String,
+        type: String,
+        reason: String,
+        hop: Int
+    ) {
         packetLogDao.insert(
             PacketLogEntity(
                 messageId = messageId,
