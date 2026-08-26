@@ -2,12 +2,20 @@
 
 import { useEffect, useState } from "react";
 
+interface AlertLocation {
+  latitude: number;
+  longitude: number;
+}
+
 interface Alert {
-  victim_name: string;
+  message_id: string;
   disaster_type: string;
-  message: string;
-  priority: string;
-  location: [number, number];
+  priority: number;
+  timestamp: number;
+  voice_detected: boolean;
+  ttl: number;
+  hop_count: number;
+  location: AlertLocation;
 }
 
 export default function RecentAlerts() {
@@ -17,7 +25,7 @@ export default function RecentAlerts() {
 
   const API_URL =
     process.env.NEXT_PUBLIC_API_URL ||
-    "https://disaster-backend-tls2.onrender.com";
+    "http://localhost:8000";
 
   useEffect(() => {
     let cancelled = false;
@@ -38,6 +46,8 @@ export default function RecentAlerts() {
         }
 
         const data: Alert[] = await response.json();
+
+        console.log("SOS alerts received by dashboard:", data);
 
         if (!cancelled) {
           setAlerts(data);
@@ -92,7 +102,7 @@ export default function RecentAlerts() {
             <thead>
               <tr className="border-b">
                 <th className="text-left py-3">
-                  Victim
+                  Message ID
                 </th>
 
                 <th className="text-left py-3">
@@ -114,33 +124,42 @@ export default function RecentAlerts() {
             </thead>
 
             <tbody>
-              {alerts.map((alert, index) => (
-                <tr
-                  key={`${alert.victim_name}-${index}`}
-                  className="border-b hover:bg-gray-50"
-                >
-                  <td className="py-4">
-                    {alert.victim_name}
-                  </td>
+              {alerts.map((alert, index) => {
+                const latitude = alert.location?.latitude;
+                const longitude = alert.location?.longitude;
 
-                  <td>
-                    {alert.disaster_type}
-                  </td>
+                return (
+                  <tr
+                    key={`${alert.message_id}-${index}`}
+                    className="border-b hover:bg-gray-50"
+                  >
+                    <td className="py-4">
+                      {alert.message_id}
+                    </td>
 
-                  <td>
-                    {alert.priority}
-                  </td>
+                    <td>
+                      {alert.disaster_type}
+                    </td>
 
-                  <td>
-                    {alert.location[0].toFixed(4)},{" "}
-                    {alert.location[1].toFixed(4)}
-                  </td>
+                    <td>
+                      {alert.priority}
+                    </td>
 
-                  <td>
-                    Received
-                  </td>
-                </tr>
-              ))}
+                    <td>
+                      {Number.isFinite(latitude) &&
+                      Number.isFinite(longitude)
+                        ? `${latitude.toFixed(
+                            4
+                          )}, ${longitude.toFixed(4)}`
+                        : "Invalid location"}
+                    </td>
+
+                    <td className="text-green-600 font-medium">
+                      Received
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>

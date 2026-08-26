@@ -25,42 +25,57 @@ L.Icon.Default.mergeOptions({
     "https://unpkg.com/leaflet@1.9.4/dist/images/marker-shadow.png",
 });
 
-interface Alert {
-  victim_name: string;
-  disaster_type: string;
-  message: string;
-  priority: string;
-  location: [number, number];
+// ---------------------------------------------------------
+// Alert type matching the FastAPI /alerts response
+// ---------------------------------------------------------
+
+interface AlertLocation {
+  latitude: number;
+  longitude: number;
 }
 
-// Automatically moves the map to where the SOS markers are
+interface Alert {
+  message_id: string;
+  disaster_type: string;
+  priority: number;
+  timestamp: number;
+  voice_detected: boolean;
+  ttl: number;
+  hop_count: number;
+  location: AlertLocation;
+}
+
+// ---------------------------------------------------------
+// Automatically move map to SOS locations
+// ---------------------------------------------------------
+
 function MapController({ alerts }: { alerts: Alert[] }) {
   const map = useMap();
 
   useEffect(() => {
     const validLocations = alerts
-      .map((alert) => alert.location)
+      .map((alert) => [
+        alert.location.latitude,
+        alert.location.longitude,
+      ] as [number, number])
       .filter(
-        (location) =>
-          Array.isArray(location) &&
-          location.length === 2 &&
-          Number.isFinite(location[0]) &&
-          Number.isFinite(location[1]) &&
-          !(location[0] === 0 && location[1] === 0)
+        ([latitude, longitude]) =>
+          Number.isFinite(latitude) &&
+          Number.isFinite(longitude) &&
+          !(latitude === 0 && longitude === 0)
       );
 
     if (validLocations.length === 0) {
       return;
     }
 
-    // If there is only one SOS location
+    // Only one SOS location
     if (validLocations.length === 1) {
       map.setView(validLocations[0], 13);
       return;
     }
 
-    // If there are multiple SOS locations,
-    // show all of them inside the map
+    // Multiple SOS locations
     const bounds = L.latLngBounds(validLocations);
 
     map.fitBounds(bounds, {
@@ -72,6 +87,10 @@ function MapController({ alerts }: { alerts: Alert[] }) {
   return null;
 }
 
+// ---------------------------------------------------------
+// Map component
+// ---------------------------------------------------------
+
 export default function MapView() {
   const [alerts, setAlerts] = useState<Alert[]>([]);
   const [loading, setLoading] = useState(true);
@@ -79,9 +98,15 @@ export default function MapView() {
 
   const API_URL =
     process.env.NEXT_PUBLIC_API_URL ||
-    "https://disaster-backend-tls2.onrender.com";
+    "http://localhost:8000";
+
+  // -------------------------------------------------------
+  // Fetch SOS alerts
+  // -------------------------------------------------------
 
   useEffect(() => {
+    let cancelled = false;
+
     const fetchAlerts = async () => {
       try {
         setLoading(true);
@@ -99,22 +124,38 @@ export default function MapView() {
 
         const data: Alert[] = await response.json();
 
-        console.log("SOS alerts received:", data);
+        console.log("SOS alerts received by map:", data);
 
-        setAlerts(data);
+        if (!cancelled) {
+          setAlerts(data);
+        }
       } catch (err) {
         console.error("Map alerts error:", err);
-        setError("Unable to load SOS locations.");
+
+        if (!cancelled) {
+          setError("Unable to load SOS locations.");
+        }
       } finally {
-        setLoading(false);
+        if (!cancelled) {
+          setLoading(false);
+        }
       }
     };
 
     fetchAlerts();
+
+    return () => {
+      cancelled = true;
+    };
   }, [API_URL]);
+
+  // -------------------------------------------------------
+  // Render
+  // -------------------------------------------------------
 
   return (
     <div className="relative">
+      {/* Loading message */}
       {loading && (
         <div className="absolute z-[1000] top-4 left-4 bg-white rounded-lg shadow px-4 py-2">
           <p className="text-sm text-gray-600">
@@ -123,6 +164,7 @@ export default function MapView() {
         </div>
       )}
 
+      {/* Error message */}
       {error && (
         <div className="absolute z-[1000] top-4 left-4 bg-white rounded-lg shadow px-4 py-2">
           <p className="text-sm text-red-500">
@@ -131,6 +173,7 @@ export default function MapView() {
         </div>
       )}
 
+      {/* No alerts */}
       {!loading && !error && alerts.length === 0 && (
         <div className="absolute z-[1000] top-4 left-4 bg-white rounded-lg shadow px-4 py-2">
           <p className="text-sm text-gray-600">
@@ -139,6 +182,7 @@ export default function MapView() {
         </div>
       )}
 
+      {/* Leaflet map */}
       <MapContainer
         center={[12.9716, 77.5946]}
         zoom={5}
@@ -153,10 +197,13 @@ export default function MapView() {
           url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
         />
 
+        {/* Automatically move map to alerts */}
         <MapController alerts={alerts} />
 
+        {/* SOS markers */}
         {alerts.map((alert, index) => {
-          const [latitude, longitude] = alert.location;
+          const latitude = alert.location?.latitude;
+          const longitude = alert.location?.longitude;
 
           // Ignore invalid coordinates
           if (
@@ -169,7 +216,7 @@ export default function MapView() {
 
           return (
             <Marker
-              key={`${alert.victim_name}-${index}`}
+              key={`${alert.message_id}-${index}`}
               position={[latitude, longitude]}
             >
               <Popup>
@@ -178,7 +225,7 @@ export default function MapView() {
 
                   <br />
 
-                  Victim: {alert.victim_name}
+                  Message ID: {alert.message_id}
 
                   <br />
 
@@ -190,7 +237,16 @@ export default function MapView() {
 
                   <br />
 
-                  Message: {alert.message}
+                  Voice Detected:{" "}
+                  {alert.voice_detected ? "Yes" : "No"}
+
+                  <br />
+
+                  Hop Count: {alert.hop_count}
+
+                  <br />
+
+                  TTL: {alert.ttl}
 
                   <br />
 

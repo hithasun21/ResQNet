@@ -1,14 +1,64 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+
+const DEFAULT_API_URL = "http://localhost:8000";
 
 export default function SettingsPanel() {
+  const [backendUrl, setBackendUrl] = useState(DEFAULT_API_URL);
+  const [savedUrl, setSavedUrl] = useState(DEFAULT_API_URL);
+  const [saveMessage, setSaveMessage] = useState("");
+
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [sosNotifications, setSosNotifications] = useState(true);
   const [criticalNotifications, setCriticalNotifications] = useState(true);
   const [networkNotifications, setNetworkNotifications] = useState(true);
 
   const [refreshInterval, setRefreshInterval] = useState("10");
+
+  useEffect(() => {
+    const storedUrl = localStorage.getItem("resqnet_backend_url");
+
+    if (storedUrl) {
+      setBackendUrl(storedUrl);
+      setSavedUrl(storedUrl);
+    }
+  }, []);
+
+  const handleSaveBackendUrl = () => {
+    const trimmedUrl = backendUrl.trim();
+
+    if (!trimmedUrl) {
+      setSaveMessage("Please enter a backend API URL.");
+      return;
+    }
+
+    try {
+      const parsedUrl = new URL(trimmedUrl);
+
+      if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
+        setSaveMessage("URL must start with http:// or https://");
+        return;
+      }
+
+      const normalizedUrl = trimmedUrl.replace(/\/+$/, "");
+
+      localStorage.setItem(
+        "resqnet_backend_url",
+        normalizedUrl
+      );
+
+      setBackendUrl(normalizedUrl);
+      setSavedUrl(normalizedUrl);
+      setSaveMessage("Backend URL saved successfully.");
+
+      setTimeout(() => {
+        setSaveMessage("");
+      }, 3000);
+    } catch {
+      setSaveMessage("Please enter a valid backend URL.");
+    }
+  };
 
   return (
     <div className="space-y-6">
@@ -28,20 +78,60 @@ export default function SettingsPanel() {
 
           {/* Backend URL */}
           <div>
-            <label className="block text-sm font-medium mb-2">
+            <label
+              htmlFor="backend-url"
+              className="block text-sm font-medium mb-2"
+            >
               Backend API URL
             </label>
 
-            <input
-              type="text"
-              defaultValue="http://localhost:8000"
-              className="w-full border rounded-lg px-4 py-2 text-sm outline-none focus:ring-2 focus:ring-blue-500"
-            />
+            <div className="flex flex-col sm:flex-row gap-3">
+              <input
+                id="backend-url"
+                type="text"
+                value={backendUrl}
+                onChange={(e) => {
+                  setBackendUrl(e.target.value);
+                  setSaveMessage("");
+                }}
+                placeholder="http://192.168.1.100:8000"
+                className="flex-1 border rounded-lg px-4 py-2 text-sm outline-none focus:ring-2 focus:ring-blue-500"
+              />
+
+              <button
+                type="button"
+                onClick={handleSaveBackendUrl}
+                className="px-6 py-2 rounded-lg bg-blue-600 text-white text-sm font-medium hover:bg-blue-700 transition"
+              >
+                Save URL
+              </button>
+            </div>
 
             <p className="text-xs text-gray-400 mt-2">
               URL used by the dashboard to communicate with the
               ResQNet backend.
             </p>
+
+            {saveMessage && (
+              <p
+                className={`text-sm mt-2 ${
+                  saveMessage.includes("successfully")
+                    ? "text-green-600"
+                    : "text-red-500"
+                }`}
+              >
+                {saveMessage}
+              </p>
+            )}
+
+            {savedUrl && (
+              <p className="text-xs text-gray-400 mt-2">
+                Current saved URL:{" "}
+                <span className="font-medium text-gray-600">
+                  {savedUrl}
+                </span>
+              </p>
+            )}
           </div>
 
           {/* Refresh Interval */}

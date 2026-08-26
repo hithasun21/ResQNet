@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, Float
+from sqlalchemy import Column, Integer, String, Float, Boolean
 from database.db import Base
 
 
@@ -9,13 +9,21 @@ class SOSData(Base):
 
     message_id = Column(String, unique=True, nullable=False)
 
+    disaster_type = Column(String, nullable=False)
+
+    priority = Column(Integer, nullable=False)
+
+    timestamp = Column(Integer, nullable=False)
+
+    voice_detected = Column(Boolean, nullable=False)
+
+    ttl = Column(Integer, nullable=False)
+
+    hop_count = Column(Integer, nullable=False)
+
     latitude = Column(Float, nullable=False)
 
     longitude = Column(Float, nullable=False)
-
-    disaster_type = Column(String, nullable=False)
-
-    priority = Column(String, nullable=False)
 
 
 class PacketMetrics(Base):

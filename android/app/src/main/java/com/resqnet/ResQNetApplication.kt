@@ -13,7 +13,8 @@ import com.resqnet.repository.MeshRepository
 import com.resqnet.repository.SOSRepository
 
 /**
- * Application entry point with manual dependency graph for MVVM + Repository pattern.
+ * Application entry point with manual dependency graph
+ * for MVVM + Repository pattern.
  */
 class ResQNetApplication : Application() {
 
@@ -38,58 +39,140 @@ class ResQNetApplication : Application() {
     override fun onCreate() {
         super.onCreate()
 
+        /*
+         * ---------------------------------------------------------
+         * API CLIENT
+         * ---------------------------------------------------------
+         */
         ApiClient.initialize(this)
 
+        /*
+         * ---------------------------------------------------------
+         * DATABASE
+         * ---------------------------------------------------------
+         */
         database = ResQNetDatabase.getInstance(this)
 
-        connectivityMonitor = ConnectivityMonitor(this).also {
-            it.start()
-        }
+        /*
+         * ---------------------------------------------------------
+         * CONNECTIVITY MONITOR
+         * ---------------------------------------------------------
+         */
+        connectivityMonitor =
+            ConnectivityMonitor(this).also {
+                it.start()
+            }
 
-        locationRepository = LocationRepository(this)
+        /*
+         * ---------------------------------------------------------
+         * LOCATION
+         * ---------------------------------------------------------
+         */
+        locationRepository =
+            LocationRepository(this)
 
-        val forwardingEngine = MeshForwardingEngine(this)
+        /*
+         * ---------------------------------------------------------
+         * MESH / DTN DEPENDENCIES
+         * ---------------------------------------------------------
+         */
+        val forwardingEngine =
+            MeshForwardingEngine(this)
 
         lateinit var meshRepositoryReference: MeshRepository
 
-        val socketManager = MeshSocketManager { packet, peerHost ->
-            meshRepositoryReference.handleIncomingPacket(packet, peerHost)
-        }
+        val socketManager =
+            MeshSocketManager { packet, peerHost ->
+                meshRepositoryReference.handleIncomingPacket(
+                    packet,
+                    peerHost
+                )
+            }
 
-        val dtnQueueManager = DtnQueueManager(
-            database.pendingQueueDao(),
-            forwardingEngine,
-            socketManager
-        )
+        /*
+         * ---------------------------------------------------------
+         * DTN QUEUE MANAGER
+         * ---------------------------------------------------------
+         *
+         * The queue manager receives two callbacks:
+         *
+         * 1. hasInternet()
+         *    -> tells DTN whether cloud delivery can be attempted.
+         *
+         * 2. cloudSync(packet)
+         *    -> sends a queued packet through SOSRepository.
+         *
+         * These callbacks avoid a circular dependency between
+         * SOSRepository and DtnQueueManager.
+         */
+        lateinit var dtnQueueManager: DtnQueueManager
 
-        sosRepository = SOSRepository(
-            context = this,
-            database = database,
-            dtnQueueManager = dtnQueueManager,
-            locationRepository = locationRepository
-        )
-
-        meshRepositoryReference = MeshRepository(
-            context = this,
-            database = database,
-            sosRepository = sosRepository,
-            connectivityMonitor = connectivityMonitor,
+        dtnQueueManager = DtnQueueManager(
+            pendingQueueDao = database.pendingQueueDao(),
+            forwardingEngine = forwardingEngine,
             socketManager = socketManager,
-            dtnQueueManager = dtnQueueManager,
-            forwardingEngine = forwardingEngine
+            hasInternet = {
+                connectivityMonitor.hasInternet.value
+            },
+            cloudSync = { packet ->
+                sosRepository.syncToCloud(packet)
+            }
         )
 
-        meshRepository = meshRepositoryReference
+        /*
+         * ---------------------------------------------------------
+         * SOS REPOSITORY
+         * ---------------------------------------------------------
+         */
+        sosRepository =
+            SOSRepository(
+                context = this,
+                database = database,
+                dtnQueueManager = dtnQueueManager,
+                locationRepository = locationRepository
+            )
 
-        analyticsRepository = AnalyticsRepository(
-            this,
-            database
-        )
+        /*
+         * ---------------------------------------------------------
+         * MESH REPOSITORY
+         * ---------------------------------------------------------
+         */
+        meshRepositoryReference =
+            MeshRepository(
+                context = this,
+                database = database,
+                sosRepository = sosRepository,
+                connectivityMonitor = connectivityMonitor,
+                socketManager = socketManager,
+                dtnQueueManager = dtnQueueManager,
+                forwardingEngine = forwardingEngine
+            )
 
-        com.resqnet.utils.NotificationHelper.createChannels(this)
+        meshRepository =
+            meshRepositoryReference
+
+        /*
+         * ---------------------------------------------------------
+         * ANALYTICS
+         * ---------------------------------------------------------
+         */
+        analyticsRepository =
+            AnalyticsRepository(
+                this,
+                database
+            )
+
+        /*
+         * ---------------------------------------------------------
+         * NOTIFICATION CHANNELS
+         * ---------------------------------------------------------
+         */
+        com.resqnet.utils.NotificationHelper
+            .createChannels(this)
     }
 
     companion object {
+
         fun get(app: Application): ResQNetApplication =
             app as ResQNetApplication
     }
