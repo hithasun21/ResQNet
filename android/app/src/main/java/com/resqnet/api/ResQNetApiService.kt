@@ -14,7 +14,7 @@ import retrofit2.http.POST
 import retrofit2.http.Query
 
 /**
- * Retrofit API interface for ResQNet FastAPI backend.
+ * Retrofit API interface for the ResQNet FastAPI backend.
  */
 interface ResQNetApiService {
 

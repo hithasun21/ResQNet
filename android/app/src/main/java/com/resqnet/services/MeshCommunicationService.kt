@@ -56,7 +56,7 @@ class MeshCommunicationService : Service() {
         serviceScope.cancel()
         app.meshRepository.wifiDirectManager.stopDiscovery()
         app.meshRepository.wifiDirectManager.unregister()
-        app.meshRepository.socketManager.stopServer()
+        app.meshRepository.socketManager.shutdown()
         super.onDestroy()
     }
 

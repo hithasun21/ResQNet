@@ -11,6 +11,11 @@ import com.resqnet.networking.ConnectivityMonitor
 import com.resqnet.repository.AnalyticsRepository
 import com.resqnet.repository.MeshRepository
 import com.resqnet.repository.SOSRepository
+import com.resqnet.workers.DtnRetryWorker
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import java.util.concurrent.TimeUnit
 
 /**
  * Application entry point with manual dependency graph
@@ -36,46 +41,39 @@ class ResQNetApplication : Application() {
     lateinit var analyticsRepository: AnalyticsRepository
         private set
 
+    lateinit var dtnQueueManager: DtnQueueManager
+        private set
+
     override fun onCreate() {
         super.onCreate()
 
-        /*
-         * ---------------------------------------------------------
-         * API CLIENT
-         * ---------------------------------------------------------
-         */
+        // ---------------------------------------------------------
+        // API CLIENT
+        // ---------------------------------------------------------
         ApiClient.initialize(this)
 
-        /*
-         * ---------------------------------------------------------
-         * DATABASE
-         * ---------------------------------------------------------
-         */
+        // ---------------------------------------------------------
+        // DATABASE
+        // ---------------------------------------------------------
         database = ResQNetDatabase.getInstance(this)
 
-        /*
-         * ---------------------------------------------------------
-         * CONNECTIVITY MONITOR
-         * ---------------------------------------------------------
-         */
+        // ---------------------------------------------------------
+        // CONNECTIVITY MONITOR
+        // ---------------------------------------------------------
         connectivityMonitor =
             ConnectivityMonitor(this).also {
                 it.start()
             }
 
-        /*
-         * ---------------------------------------------------------
-         * LOCATION
-         * ---------------------------------------------------------
-         */
+        // ---------------------------------------------------------
+        // LOCATION
+        // ---------------------------------------------------------
         locationRepository =
             LocationRepository(this)
 
-        /*
-         * ---------------------------------------------------------
-         * MESH / DTN DEPENDENCIES
-         * ---------------------------------------------------------
-         */
+        // ---------------------------------------------------------
+        // MESH / DTN DEPENDENCIES
+        // ---------------------------------------------------------
         val forwardingEngine =
             MeshForwardingEngine(this)
 
@@ -89,24 +87,9 @@ class ResQNetApplication : Application() {
                 )
             }
 
-        /*
-         * ---------------------------------------------------------
-         * DTN QUEUE MANAGER
-         * ---------------------------------------------------------
-         *
-         * The queue manager receives two callbacks:
-         *
-         * 1. hasInternet()
-         *    -> tells DTN whether cloud delivery can be attempted.
-         *
-         * 2. cloudSync(packet)
-         *    -> sends a queued packet through SOSRepository.
-         *
-         * These callbacks avoid a circular dependency between
-         * SOSRepository and DtnQueueManager.
-         */
-        lateinit var dtnQueueManager: DtnQueueManager
-
+        // ---------------------------------------------------------
+        // DTN QUEUE MANAGER
+        // ---------------------------------------------------------
         dtnQueueManager = DtnQueueManager(
             pendingQueueDao = database.pendingQueueDao(),
             forwardingEngine = forwardingEngine,
@@ -119,11 +102,9 @@ class ResQNetApplication : Application() {
             }
         )
 
-        /*
-         * ---------------------------------------------------------
-         * SOS REPOSITORY
-         * ---------------------------------------------------------
-         */
+        // ---------------------------------------------------------
+        // SOS REPOSITORY
+        // ---------------------------------------------------------
         sosRepository =
             SOSRepository(
                 context = this,
@@ -132,11 +113,9 @@ class ResQNetApplication : Application() {
                 locationRepository = locationRepository
             )
 
-        /*
-         * ---------------------------------------------------------
-         * MESH REPOSITORY
-         * ---------------------------------------------------------
-         */
+        // ---------------------------------------------------------
+        // MESH REPOSITORY
+        // ---------------------------------------------------------
         meshRepositoryReference =
             MeshRepository(
                 context = this,
@@ -151,24 +130,49 @@ class ResQNetApplication : Application() {
         meshRepository =
             meshRepositoryReference
 
-        /*
-         * ---------------------------------------------------------
-         * ANALYTICS
-         * ---------------------------------------------------------
-         */
+        // ---------------------------------------------------------
+        // ANALYTICS
+        // ---------------------------------------------------------
         analyticsRepository =
             AnalyticsRepository(
                 this,
                 database
             )
 
-        /*
-         * ---------------------------------------------------------
-         * NOTIFICATION CHANNELS
-         * ---------------------------------------------------------
-         */
+        // ---------------------------------------------------------
+        // NOTIFICATION CHANNELS
+        // ---------------------------------------------------------
         com.resqnet.utils.NotificationHelper
             .createChannels(this)
+
+        // ---------------------------------------------------------
+        // START DTN BACKGROUND RETRY
+        // ---------------------------------------------------------
+        scheduleDtnRetryWorker()
+        meshRepository.wifiDirectManager.start()
+    }
+
+    /**
+     * Schedules periodic background processing of the DTN queue.
+     *
+     * WorkManager guarantees that Android can restart this work
+     * when appropriate, even if the app is not currently open.
+     */
+    private fun scheduleDtnRetryWorker() {
+
+        val request =
+            PeriodicWorkRequestBuilder<DtnRetryWorker>(
+                15,
+                TimeUnit.MINUTES
+            ).build()
+
+        WorkManager
+            .getInstance(this)
+            .enqueueUniquePeriodicWork(
+                "ResQNet_DTN_RETRY",
+                ExistingPeriodicWorkPolicy.KEEP,
+                request
+            )
     }
 
     companion object {

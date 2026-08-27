@@ -7,42 +7,71 @@ import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.viewModelScope
 import com.resqnet.ResQNetApplication
+import com.resqnet.api.ApiClient
 import com.resqnet.models.ConnectionState
 import com.resqnet.models.PacketPriority
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
-class MainViewModel(application: Application) : AndroidViewModel(application) {
+class MainViewModel(
+    application: Application
+) : AndroidViewModel(application) {
 
-    private val app = ResQNetApplication.get(application)
+    private val app =
+        ResQNetApplication.get(application)
 
-    val connectionState = app.meshRepository.connectionState
-        .stateIn(
-            viewModelScope,
-            SharingStarted.WhileSubscribed(5000),
-            ConnectionState()
+    val connectionState =
+        app.meshRepository
+            .connectionState
+            .stateIn(
+                viewModelScope,
+                SharingStarted.WhileSubscribed(5000),
+                ConnectionState()
+            )
+
+    private val _sosState =
+        MutableLiveData<SosUiState>(
+            SosUiState.Idle
         )
 
-    private val _sosState = MutableLiveData<SosUiState>(SosUiState.Idle)
-    val sosState: LiveData<SosUiState> = _sosState
+    val sosState:
+            LiveData<SosUiState> =
+        _sosState
 
-    private val _ackMessage = MutableLiveData<String?>()
-    val ackMessage: LiveData<String?> = _ackMessage
+    private val _ackMessage =
+        MutableLiveData<String?>()
 
+    val ackMessage:
+            LiveData<String?> =
+        _ackMessage
+
+    /**
+     * Trigger a manual SOS.
+     */
     fun triggerManualSOS() {
 
         viewModelScope.launch {
 
-            _sosState.value = SosUiState.Sending
+            _sosState.value =
+                SosUiState.Sending
 
-            Log.d("ResQNetSOS", "SOS button pressed")
-
-            val result = app.sosRepository.triggerSOS(
-                priority = PacketPriority.HIGH,
-                voiceDetected = false,
-                silentMode = false
+            Log.d(
+                "ResQNetSOS",
+                "SOS button pressed"
             )
+
+            val result =
+                app.sosRepository.triggerSOS(
+                    priority =
+                        PacketPriority.HIGH,
+
+                    voiceDetected =
+                        false,
+
+                    silentMode =
+                        false
+                )
 
             result.fold(
 
@@ -50,98 +79,108 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
                     Log.d(
                         "ResQNetSOS",
-                        "SOS packet created: ${packet.messageId}"
+                        "SOS packet created: " +
+                                packet.messageId
                     )
 
-                    // -------------------------------------------------
-                    // 1. Try mesh transmission
-                    // -------------------------------------------------
+                    /*
+                     * -------------------------------------------------
+                     * 1. INTERNET FIRST
+                     * -------------------------------------------------
+                     *
+                     * If this device has internet, it is already a
+                     * gateway to the cloud.
+                     */
+                    if (
+                        app.connectivityMonitor
+                            .hasInternet
+                            .value
+                    ) {
 
-                    val meshSent = try {
-                        app.meshRepository.broadcastSOS(packet)
-                    } catch (e: Exception) {
-                        Log.e(
+                        Log.d(
                             "ResQNetSOS",
-                            "Mesh transmission failed",
-                            e
+                            "Internet available. " +
+                                    "Sending directly to FastAPI."
                         )
-                        false
+
+                        val cloudSent =
+                            app.sosRepository
+                                .syncToCloud(packet)
+
+                        if (cloudSent) {
+
+                            _sosState.value =
+                                SosUiState.Success(
+                                    packet.messageId
+                                )
+
+                            checkAcknowledgement(
+                                packet.messageId
+                            )
+
+                            return@fold
+                        }
                     }
 
+                    /*
+                     * -------------------------------------------------
+                     * 2. MESH
+                     * -------------------------------------------------
+                     */
                     Log.d(
                         "ResQNetSOS",
-                        "Mesh transmission result: $meshSent"
+                        "Trying Wi-Fi Direct mesh."
                     )
 
-                    // -------------------------------------------------
-                    // 2. Try cloud transmission when internet exists
-                    // -------------------------------------------------
+                    val meshSent =
+                        try {
 
-                    var cloudSent = false
+                            app.meshRepository
+                                .broadcastSOS(packet)
 
-                    if (app.connectivityMonitor.hasInternet.value) {
+                        } catch (exception: Exception) {
+
+                            Log.e(
+                                "ResQNetSOS",
+                                "Mesh transmission failed",
+                                exception
+                            )
+
+                            false
+                        }
+
+                    if (meshSent) {
 
                         Log.d(
                             "ResQNetSOS",
-                            "Internet available. Sending SOS to FastAPI..."
+                            "SOS transmitted through mesh."
                         )
 
-                        cloudSent = app.sosRepository.syncToCloud(packet)
-
-                        Log.d(
-                            "ResQNetSOS",
-                            "FastAPI transmission result: $cloudSent"
-                        )
+                        _sosState.value =
+                            SosUiState.Success(
+                                packet.messageId
+                            )
 
                     } else {
 
+                        /*
+                         * -------------------------------------------------
+                         * 3. DTN
+                         * -------------------------------------------------
+                         *
+                         * triggerSOS() already placed the packet
+                         * into the persistent DTN queue.
+                         */
                         Log.d(
                             "ResQNetSOS",
-                            "Internet unavailable. Keeping SOS in DTN queue."
+                            "No immediate route. " +
+                                    "SOS remains in DTN queue."
                         )
-                    }
 
-                    // -------------------------------------------------
-                    // 3. Determine final UI state
-                    // -------------------------------------------------
-
-                    when {
-
-                        cloudSent -> {
-
-                            Log.d(
-                                "ResQNetSOS",
-                                "SOS successfully sent to FastAPI"
+                        _sosState.value =
+                            SosUiState.Queued(
+                                packet.messageId
                             )
-
-                            _sosState.value =
-                                SosUiState.Success(packet.messageId)
-
-                            checkAcknowledgement(packet.messageId)
-                        }
-
-                        meshSent -> {
-
-                            Log.d(
-                                "ResQNetSOS",
-                                "SOS successfully transmitted through mesh"
-                            )
-
-                            _sosState.value =
-                                SosUiState.Success(packet.messageId)
-
-                        }
-
-                        else -> {
-
-                            Log.d(
-                                "ResQNetSOS",
-                                "SOS could not be transmitted. Remaining in DTN queue."
-                            )
-
-                            _sosState.value =
-                                SosUiState.Queued(packet.messageId)
-                        }
                     }
                 },
 
@@ -155,39 +194,54 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
                     _sosState.value =
                         SosUiState.Failed(
-                            error.message ?: "Unknown error"
+                            error.message
+                                ?: "Unknown error"
                         )
                 }
             )
         }
     }
 
-    fun checkAcknowledgement(messageId: String) {
+    /**
+     * Checks whether the backend has acknowledged
+     * the SOS message.
+     */
+    fun checkAcknowledgement(
+        messageId: String
+    ) {
 
         viewModelScope.launch {
 
             try {
 
                 val response =
-                    com.resqnet.api.ApiClient.apiService
-                        .getAcknowledgement(messageId)
+                    ApiClient.apiService
+                        .getAcknowledgement(
+                            messageId
+                        )
 
                 if (
                     response.isSuccessful &&
-                    response.body()?.acknowledged == true
+                    response.body()
+                        ?.acknowledged == true
                 ) {
 
+                    val body =
+                        response.body()
+
                     _ackMessage.value =
-                        "Rescue unit ${response.body()?.rescueUnitId} " +
-                                "ETA ${response.body()?.etaMinutes} min"
+                        "Rescue unit " +
+                                "${body?.rescueUnitId ?: "assigned"} " +
+                                "ETA " +
+                                "${body?.etaMinutes ?: "unknown"} min"
                 }
 
-            } catch (e: Exception) {
+            } catch (exception: Exception) {
 
                 Log.e(
                     "ResQNetSOS",
                     "Acknowledgement request failed",
-                    e
+                    exception
                 )
             }
         }
@@ -195,9 +249,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     sealed class SosUiState {
 
-        object Idle : SosUiState()
+        object Idle :
+            SosUiState()
 
-        object Sending : SosUiState()
+        object Sending :
+            SosUiState()
 
         data class Success(
             val messageId: String

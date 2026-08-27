@@ -1,24 +1,35 @@
 package com.resqnet.mesh.wifi
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.net.wifi.p2p.WifiP2pConfig
 import android.net.wifi.p2p.WifiP2pDevice
 import android.net.wifi.p2p.WifiP2pDeviceList
 import android.net.wifi.p2p.WifiP2pInfo
 import android.net.wifi.p2p.WifiP2pManager
+import android.os.Build
 import android.os.Looper
+import androidx.core.content.ContextCompat
 import com.resqnet.models.NodeInfo
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * WiFi Direct MANET peer discovery and connection management.
- * Discovers nearby nodes for multi-hop mesh networking without internet.
+ * Wi-Fi Direct MANET peer discovery and connection management.
+ *
+ * Responsibilities:
+ *
+ * - register the Wi-Fi Direct broadcast receiver
+ * - discover nearby ResQNet devices
+ * - automatically connect to a discovered ResQNet peer
+ * - report Wi-Fi Direct connection information
+ * - expose discovered peers to the rest of the application
  */
 @SuppressLint("MissingPermission")
 class WifiDirectManager(
@@ -26,102 +37,485 @@ class WifiDirectManager(
     private val onConnectionInfo: (WifiP2pInfo) -> Unit,
     private val onPeerDiscovered: (NodeInfo) -> Unit
 ) {
+
+    companion object {
+        private const val AUTO_CONNECT_DELAY_MS = 1_000L
+    }
+
     private val manager: WifiP2pManager? =
-        context.getSystemService(Context.WIFI_P2P_SERVICE) as? WifiP2pManager
+        context.getSystemService(Context.WIFI_P2P_SERVICE)
+                as? WifiP2pManager
+
     private val channel: WifiP2pManager.Channel? =
-        manager?.initialize(context, Looper.getMainLooper(), null)
+        manager?.initialize(
+            context,
+            Looper.getMainLooper(),
+            null
+        )
 
-    private val _discoveredPeers = MutableStateFlow<List<NodeInfo>>(emptyList())
-    val discoveredPeers: StateFlow<List<NodeInfo>> = _discoveredPeers.asStateFlow()
+    private val _discoveredPeers =
+        MutableStateFlow<List<NodeInfo>>(emptyList())
 
-    private val _isDiscovering = MutableStateFlow(false)
-    val isDiscovering: StateFlow<Boolean> = _isDiscovering.asStateFlow()
+    val discoveredPeers: StateFlow<List<NodeInfo>> =
+        _discoveredPeers.asStateFlow()
 
-    private val receiver = object : BroadcastReceiver() {
-        override fun onReceive(ctx: Context?, intent: Intent?) {
-            when (intent?.action) {
-                WifiP2pManager.WIFI_P2P_STATE_CHANGED_ACTION -> {
-                    val state = intent.getIntExtra(WifiP2pManager.EXTRA_WIFI_STATE, -1)
-                    _isDiscovering.value = state == WifiP2pManager.WIFI_P2P_STATE_ENABLED
+    private val _isDiscovering =
+        MutableStateFlow(false)
+
+    val isDiscovering: StateFlow<Boolean> =
+        _isDiscovering.asStateFlow()
+
+    private var isRegistered = false
+
+    /**
+     * Prevents repeatedly calling connect() while Android
+     * is already attempting to form a Wi-Fi Direct group.
+     */
+    private var connectionInProgress = false
+
+    /**
+     * Device address of the peer currently being connected to.
+     */
+    private var connectingPeerAddress: String? = null
+
+    private val receiver =
+        object : BroadcastReceiver() {
+
+            override fun onReceive(
+                ctx: Context?,
+                intent: Intent?
+            ) {
+
+                when (intent?.action) {
+
+                    WifiP2pManager.WIFI_P2P_STATE_CHANGED_ACTION -> {
+
+                        val state =
+                            intent.getIntExtra(
+                                WifiP2pManager.EXTRA_WIFI_STATE,
+                                -1
+                            )
+
+                        if (
+                            state ==
+                            WifiP2pManager.WIFI_P2P_STATE_ENABLED
+                        ) {
+                            discoverPeers()
+                        } else {
+                            _isDiscovering.value = false
+                        }
+                    }
+
+                    WifiP2pManager.WIFI_P2P_PEERS_CHANGED_ACTION -> {
+                        requestPeers()
+                    }
+
+                    WifiP2pManager.WIFI_P2P_CONNECTION_CHANGED_ACTION -> {
+                        requestConnectionInfo()
+                    }
+
+                    WifiP2pManager.WIFI_P2P_THIS_DEVICE_CHANGED_ACTION -> {
+                        // Device information changed.
+                    }
                 }
-                WifiP2pManager.WIFI_P2P_PEERS_CHANGED_ACTION -> requestPeers()
-                WifiP2pManager.WIFI_P2P_CONNECTION_CHANGED_ACTION -> requestConnectionInfo()
             }
+        }
+
+    private val intentFilter =
+        IntentFilter().apply {
+
+            addAction(
+                WifiP2pManager.WIFI_P2P_STATE_CHANGED_ACTION
+            )
+
+            addAction(
+                WifiP2pManager.WIFI_P2P_PEERS_CHANGED_ACTION
+            )
+
+            addAction(
+                WifiP2pManager.WIFI_P2P_CONNECTION_CHANGED_ACTION
+            )
+
+            addAction(
+                WifiP2pManager.WIFI_P2P_THIS_DEVICE_CHANGED_ACTION
+            )
+        }
+
+    /**
+     * Starts Wi-Fi Direct monitoring and peer discovery.
+     */
+    fun start() {
+
+        if (!hasRequiredPermission()) {
+            _isDiscovering.value = false
+            return
+        }
+
+        if (!isRegistered) {
+
+            try {
+
+                context.registerReceiver(
+                    receiver,
+                    intentFilter
+                )
+
+                isRegistered = true
+
+            } catch (_: Exception) {
+                return
+            }
+        }
+
+        discoverPeers()
+    }
+
+    /**
+     * Stops Wi-Fi Direct discovery and unregisters the receiver.
+     */
+    fun stop() {
+
+        stopDiscovery()
+
+        connectionInProgress = false
+        connectingPeerAddress = null
+
+        if (isRegistered) {
+
+            try {
+                context.unregisterReceiver(receiver)
+            } catch (_: Exception) {
+            }
+
+            isRegistered = false
         }
     }
 
-    private val intentFilter = IntentFilter().apply {
-        addAction(WifiP2pManager.WIFI_P2P_STATE_CHANGED_ACTION)
-        addAction(WifiP2pManager.WIFI_P2P_PEERS_CHANGED_ACTION)
-        addAction(WifiP2pManager.WIFI_P2P_CONNECTION_CHANGED_ACTION)
-        addAction(WifiP2pManager.WIFI_P2P_THIS_DEVICE_CHANGED_ACTION)
-    }
-
+    /**
+     * Kept for compatibility with existing code.
+     */
     fun register() {
-        context.registerReceiver(receiver, intentFilter)
+        start()
     }
 
+    /**
+     * Kept for compatibility with existing code.
+     */
     fun unregister() {
-        try {
-            context.unregisterReceiver(receiver)
-        } catch (_: Exception) { }
+        stop()
     }
 
+    /**
+     * Starts Wi-Fi Direct peer discovery.
+     */
     fun discoverPeers() {
-        channel ?: return
-        manager?.discoverPeers(channel, object : WifiP2pManager.ActionListener {
-            override fun onSuccess() { _isDiscovering.value = true }
-            override fun onFailure(reason: Int) { _isDiscovering.value = false }
-        })
+
+        if (!hasRequiredPermission()) {
+            _isDiscovering.value = false
+            return
+        }
+
+        val wifiManager = manager ?: return
+        val wifiChannel = channel ?: return
+
+        try {
+
+            wifiManager.discoverPeers(
+                wifiChannel,
+                object : WifiP2pManager.ActionListener {
+
+                    override fun onSuccess() {
+                        _isDiscovering.value = true
+                    }
+
+                    override fun onFailure(reason: Int) {
+                        _isDiscovering.value = false
+                    }
+                }
+            )
+
+        } catch (_: SecurityException) {
+            _isDiscovering.value = false
+        }
     }
 
+    /**
+     * Stops Wi-Fi Direct peer discovery.
+     */
     fun stopDiscovery() {
-        channel ?: return
-        manager?.stopPeerDiscovery(channel, null)
+
+        if (!hasRequiredPermission()) {
+            _isDiscovering.value = false
+            return
+        }
+
+        val wifiManager = manager ?: return
+        val wifiChannel = channel ?: return
+
+        try {
+
+            wifiManager.stopPeerDiscovery(
+                wifiChannel,
+                null
+            )
+
+        } catch (_: Exception) {
+        }
+
         _isDiscovering.value = false
     }
 
+    /**
+     * Requests the currently discovered Wi-Fi Direct peers.
+     *
+     * For ResQNet we automatically attempt to connect to the
+     * first available peer.
+     */
     private fun requestPeers() {
-        channel ?: return
-        manager?.requestPeers(channel) { peers: WifiP2pDeviceList? ->
-            val nodes = peers?.deviceList?.map { device -> deviceToNodeInfo(device) } ?: emptyList()
-            _discoveredPeers.value = nodes
-            nodes.forEach { onPeerDiscovered(it) }
+
+        if (!hasRequiredPermission()) {
+            return
+        }
+
+        val wifiManager = manager ?: return
+        val wifiChannel = channel ?: return
+
+        try {
+
+            wifiManager.requestPeers(
+                wifiChannel
+            ) { peers: WifiP2pDeviceList? ->
+
+                val devices =
+                    peers
+                        ?.deviceList
+                        ?.toList()
+                        ?: emptyList()
+
+                val nodes =
+                    devices.map { device ->
+                        deviceToNodeInfo(device)
+                    }
+
+                _discoveredPeers.value = nodes
+
+                nodes.forEach { node ->
+                    onPeerDiscovered(node)
+                }
+
+                /**
+                 * Automatically connect to a discovered peer.
+                 *
+                 * We only start one connection attempt at a time.
+                 */
+                val target =
+                    devices.firstOrNull { device ->
+
+                        device.status !=
+                                WifiP2pDevice.CONNECTED
+                    }
+
+                if (target != null) {
+
+                    connectToPeer(target)
+                }
+            }
+
+        } catch (_: SecurityException) {
         }
     }
 
-    fun connectToPeer(device: WifiP2pDevice) {
-        channel ?: return
-        val config = WifiP2pConfig().apply {
-            deviceAddress = device.deviceAddress
+    /**
+     * Automatically connects to a discovered Wi-Fi Direct peer.
+     */
+    fun connectToPeer(
+        device: WifiP2pDevice
+    ) {
+
+        if (!hasRequiredPermission()) {
+            return
         }
-        manager?.connect(channel, config, object : WifiP2pManager.ActionListener {
-            override fun onSuccess() { requestConnectionInfo() }
-            override fun onFailure(reason: Int) { }
-        })
+
+        if (connectionInProgress) {
+            return
+        }
+
+        if (
+            device.status ==
+            WifiP2pDevice.CONNECTED
+        ) {
+            return
+        }
+
+        val wifiManager = manager ?: return
+        val wifiChannel = channel ?: return
+
+        val peerAddress =
+            device.deviceAddress
+
+        if (peerAddress.isBlank()) {
+            return
+        }
+
+        connectionInProgress = true
+        connectingPeerAddress = peerAddress
+
+        val config =
+            WifiP2pConfig().apply {
+
+                deviceAddress =
+                    peerAddress
+            }
+
+        try {
+
+            wifiManager.connect(
+                wifiChannel,
+                config,
+                object : WifiP2pManager.ActionListener {
+
+                    override fun onSuccess() {
+
+                        /**
+                         * The successful connect() call means
+                         * Android accepted the connection request.
+                         *
+                         * Actual group formation is reported through
+                         * WIFI_P2P_CONNECTION_CHANGED_ACTION.
+                         */
+                        requestConnectionInfo()
+                    }
+
+                    override fun onFailure(reason: Int) {
+
+                        connectionInProgress = false
+                        connectingPeerAddress = null
+                    }
+                }
+            )
+
+        } catch (_: SecurityException) {
+
+            connectionInProgress = false
+            connectingPeerAddress = null
+        }
     }
 
+    /**
+     * Requests current Wi-Fi Direct connection information.
+     */
     private fun requestConnectionInfo() {
-        channel ?: return
-        manager?.requestConnectionInfo(channel) { info ->
-            if (info != null) onConnectionInfo(info)
+
+        if (!hasRequiredPermission()) {
+            return
+        }
+
+        val wifiManager = manager ?: return
+        val wifiChannel = channel ?: return
+
+        try {
+
+            wifiManager.requestConnectionInfo(
+                wifiChannel
+            ) { info ->
+
+                if (info != null) {
+
+                    if (info.groupFormed) {
+
+                        connectionInProgress = false
+                        connectingPeerAddress = null
+
+                        /**
+                         * The Wi-Fi Direct group has actually formed.
+                         *
+                         * MeshRepository will now determine the
+                         * correct TCP peer address.
+                         */
+                        onConnectionInfo(info)
+                    }
+                }
+            }
+
+        } catch (_: SecurityException) {
         }
     }
 
-    private fun deviceToNodeInfo(device: WifiP2pDevice): NodeInfo =
+    /**
+     * Converts an Android Wi-Fi Direct device into our
+     * application-level NodeInfo model.
+     */
+    private fun deviceToNodeInfo(
+        device: WifiP2pDevice
+    ): NodeInfo =
         NodeInfo(
-            deviceId = device.deviceAddress,
-            deviceName = device.deviceName,
-            macAddress = device.deviceAddress,
-            signalStrength = 0,
-            lastSeenTimestamp = System.currentTimeMillis()
+            deviceId =
+                device.deviceAddress,
+
+            deviceName =
+                device.deviceName,
+
+            macAddress =
+                device.deviceAddress,
+
+            signalStrength =
+                0,
+
+            lastSeenTimestamp =
+                System.currentTimeMillis()
         )
 
+    /**
+     * Creates a Wi-Fi Direct group manually if required.
+     */
     fun createGroup() {
-        channel ?: return
-        manager?.createGroup(channel, object : WifiP2pManager.ActionListener {
-            override fun onSuccess() { }
-            override fun onFailure(reason: Int) { }
-        })
+
+        if (!hasRequiredPermission()) {
+            return
+        }
+
+        val wifiManager = manager ?: return
+        val wifiChannel = channel ?: return
+
+        try {
+
+            wifiManager.createGroup(
+                wifiChannel,
+                object : WifiP2pManager.ActionListener {
+
+                    override fun onSuccess() {
+                        connectionInProgress = false
+                    }
+
+                    override fun onFailure(reason: Int) {
+                        connectionInProgress = false
+                    }
+                }
+            )
+
+        } catch (_: SecurityException) {
+        }
+    }
+
+    /**
+     * Checks the Android version-specific Wi-Fi Direct permission.
+     */
+    private fun hasRequiredPermission(): Boolean {
+
+        if (
+            Build.VERSION.SDK_INT >=
+            Build.VERSION_CODES.TIRAMISU
+        ) {
+
+            return ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.NEARBY_WIFI_DEVICES
+            ) == PackageManager.PERMISSION_GRANTED
+        }
+
+        return ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
     }
 }
