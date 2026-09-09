@@ -49,7 +49,7 @@ class MainViewModel(
     /**
      * Trigger a manual SOS.
      */
-    fun triggerManualSOS() {
+    fun triggerManualSOS(disasterType: String = "SOS") {
 
         viewModelScope.launch {
 
@@ -58,7 +58,7 @@ class MainViewModel(
 
             Log.d(
                 "ResQNetSOS",
-                "SOS button pressed"
+                "SOS button pressed (type: $disasterType)"
             )
 
             val result =
@@ -70,7 +70,10 @@ class MainViewModel(
                         false,
 
                     silentMode =
-                        false
+                        false,
+
+                    disasterType =
+                        disasterType
                 )
 
             result.fold(

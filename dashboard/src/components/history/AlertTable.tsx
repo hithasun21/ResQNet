@@ -1,72 +1,123 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { getBackendUrl } from "@/lib/api";
 
-const alerts = [
-  {
-    id: "SOS-001",
-    location: "Bengaluru Central",
-    severity: "Critical",
-    status: "Active",
-    time: "10:32 AM",
-    date: "16 Aug 2026",
-  },
-  {
-    id: "SOS-002",
-    location: "Indiranagar",
-    severity: "High",
-    status: "Relayed",
-    time: "10:18 AM",
-    date: "16 Aug 2026",
-  },
-  {
-    id: "SOS-003",
-    location: "Jayanagar",
-    severity: "Medium",
-    status: "Resolved",
-    time: "09:54 AM",
-    date: "16 Aug 2026",
-  },
-  {
-    id: "SOS-004",
-    location: "Whitefield",
-    severity: "Critical",
-    status: "Active",
-    time: "09:41 AM",
-    date: "16 Aug 2026",
-  },
-  {
-    id: "SOS-005",
-    location: "Malleshwaram",
-    severity: "High",
-    status: "Resolved",
-    time: "09:27 AM",
-    date: "16 Aug 2026",
-  },
-  {
-    id: "SOS-006",
-    location: "Electronic City",
-    severity: "Medium",
-    status: "Relayed",
-    time: "09:11 AM",
-    date: "16 Aug 2026",
-  },
-];
+interface AlertLocation {
+  latitude: number;
+  longitude: number;
+}
+
+interface RescueContext {
+  risk_level: string;
+  risk_score: number;
+  nearest_rescue_team?: {
+    name: string;
+    distance_km: number;
+    eta_minutes: number;
+  };
+  recommended_action?: string;
+}
+
+interface Alert {
+  message_id: string;
+  disaster_type: string;
+  priority: number;
+  timestamp: number;
+  voice_detected: boolean;
+  ttl: number;
+  hop_count: number;
+  location: AlertLocation;
+  context?: RescueContext;
+}
+
+function formatTimestamp(ts: number): { time: string; date: string } {
+  const d = new Date(ts * 1000);
+  const time = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const date = d.toLocaleDateString([], {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+  });
+  return { time, date };
+}
+
+function getSeverity(context?: RescueContext, priority?: number): string {
+  if (context?.risk_level) {
+    if (context.risk_level === "CRITICAL") return "Critical";
+    if (context.risk_level === "HIGH") return "High";
+    return "Medium";
+  }
+  if (priority !== undefined && priority <= 1) return "Critical";
+  if (priority === 2) return "High";
+  return "Medium";
+}
 
 export default function AlertTable() {
+  const [alerts, setAlerts] = useState<Alert[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("All");
+  const [severityFilter, setSeverityFilter] = useState("All");
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const fetchAlerts = async () => {
+      try {
+        const response = await fetch(`${getBackendUrl()}/alerts`, {
+          cache: "no-store",
+        });
+
+        if (!response.ok) {
+          throw new Error(`Backend returned status ${response.status}`);
+        }
+
+        const data: Alert[] = await response.json();
+
+        if (!cancelled) {
+          setAlerts(data);
+          setError("");
+        }
+      } catch (err) {
+        console.error("AlertTable fetch error:", err);
+        if (!cancelled) {
+          setError("Unable to load SOS alert history.");
+        }
+      } finally {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      }
+    };
+
+    fetchAlerts();
+    const interval = setInterval(fetchAlerts, 15000);
+
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
+  }, []);
 
   const filteredAlerts = alerts.filter((alert) => {
+    const severity = getSeverity(alert.context, alert.priority);
+    const { time, date } = formatTimestamp(alert.timestamp);
+
     const matchesSearch =
-      alert.id.toLowerCase().includes(search.toLowerCase()) ||
-      alert.location.toLowerCase().includes(search.toLowerCase());
+      alert.message_id.toLowerCase().includes(search.toLowerCase()) ||
+      alert.disaster_type.toLowerCase().includes(search.toLowerCase()) ||
+      `${alert.location?.latitude?.toFixed(4)}, ${alert.location?.longitude?.toFixed(4)}`
+        .includes(search);
 
-    const matchesStatus =
-      statusFilter === "All" ||
-      alert.status === statusFilter;
+    const matchesSeverity =
+      severityFilter === "All" || severity === severityFilter;
 
-    return matchesSearch && matchesStatus;
+    // All stored alerts are "Received" status; filter is kept for extensibility
+    const matchesStatus = statusFilter === "All" || statusFilter === "Received";
+
+    return matchesSearch && matchesSeverity && matchesStatus;
   });
 
   return (
@@ -77,11 +128,22 @@ export default function AlertTable() {
 
         <input
           type="text"
-          placeholder="Search SOS ID or location..."
+          placeholder="Search ID, disaster type or location..."
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           className="flex-1 border rounded-lg px-4 py-2 text-sm outline-none focus:ring-2 focus:ring-blue-500"
         />
+
+        <select
+          value={severityFilter}
+          onChange={(e) => setSeverityFilter(e.target.value)}
+          className="border rounded-lg px-4 py-2 text-sm"
+        >
+          <option value="All">All Severity</option>
+          <option value="Critical">Critical</option>
+          <option value="High">High</option>
+          <option value="Medium">Medium</option>
+        </select>
 
         <select
           value={statusFilter}
@@ -89,97 +151,121 @@ export default function AlertTable() {
           className="border rounded-lg px-4 py-2 text-sm"
         >
           <option value="All">All Status</option>
-          <option value="Active">Active</option>
-          <option value="Relayed">Relayed</option>
-          <option value="Resolved">Resolved</option>
+          <option value="Received">Received</option>
         </select>
 
       </div>
 
+      {/* Loading / Error */}
+      {loading && (
+        <p className="text-gray-500 text-sm">Loading SOS alert history...</p>
+      )}
+      {error && (
+        <p className="text-red-500 text-sm">{error}</p>
+      )}
+
       {/* Table */}
-      <div className="overflow-x-auto">
+      {!loading && !error && (
+        <div className="overflow-x-auto">
 
-        <table className="w-full text-sm">
+          <table className="w-full text-sm">
 
-          <thead>
-            <tr className="border-b text-left text-gray-500">
-              <th className="pb-3">SOS ID</th>
-              <th className="pb-3">Location</th>
-              <th className="pb-3">Severity</th>
-              <th className="pb-3">Status</th>
-              <th className="pb-3">Time</th>
-              <th className="pb-3">Date</th>
-            </tr>
-          </thead>
-
-          <tbody>
-
-            {filteredAlerts.map((alert) => (
-
-              <tr
-                key={alert.id}
-                className="border-b last:border-0 hover:bg-gray-50"
-              >
-
-                <td className="py-4 font-medium">
-                  {alert.id}
-                </td>
-
-                <td className="py-4">
-                  {alert.location}
-                </td>
-
-                <td className="py-4">
-                  <span
-                    className={`px-3 py-1 rounded-full text-xs font-medium ${
-                      alert.severity === "Critical"
-                        ? "bg-red-100 text-red-700"
-                        : alert.severity === "High"
-                        ? "bg-orange-100 text-orange-700"
-                        : "bg-yellow-100 text-yellow-700"
-                    }`}
-                  >
-                    {alert.severity}
-                  </span>
-                </td>
-
-                <td className="py-4">
-                  <span
-                    className={`px-3 py-1 rounded-full text-xs font-medium ${
-                      alert.status === "Active"
-                        ? "bg-red-100 text-red-700"
-                        : alert.status === "Relayed"
-                        ? "bg-blue-100 text-blue-700"
-                        : "bg-green-100 text-green-700"
-                    }`}
-                  >
-                    {alert.status}
-                  </span>
-                </td>
-
-                <td className="py-4">
-                  {alert.time}
-                </td>
-
-                <td className="py-4 text-gray-500">
-                  {alert.date}
-                </td>
-
+            <thead>
+              <tr className="border-b text-left text-gray-500">
+                <th className="pb-3">SOS ID</th>
+                <th className="pb-3">Disaster</th>
+                <th className="pb-3">Location</th>
+                <th className="pb-3">Severity</th>
+                <th className="pb-3">Status</th>
+                <th className="pb-3">Hops</th>
+                <th className="pb-3">Time</th>
+                <th className="pb-3">Date</th>
               </tr>
+            </thead>
 
-            ))}
+            <tbody>
 
-          </tbody>
+              {filteredAlerts.map((alert, index) => {
+                const severity = getSeverity(alert.context, alert.priority);
+                const { time, date } = formatTimestamp(alert.timestamp);
+                const lat = alert.location?.latitude;
+                const lng = alert.location?.longitude;
+                const locationStr =
+                  Number.isFinite(lat) && Number.isFinite(lng)
+                    ? `${lat.toFixed(4)}, ${lng.toFixed(4)}`
+                    : "—";
 
-        </table>
+                return (
+                  <tr
+                    key={`${alert.message_id}-${index}`}
+                    className="border-b last:border-0 hover:bg-gray-50"
+                  >
 
-        {filteredAlerts.length === 0 && (
-          <div className="text-center py-10 text-gray-500">
-            No alerts found.
-          </div>
-        )}
+                    <td className="py-4 font-mono text-xs font-medium text-gray-700">
+                      {alert.message_id.slice(0, 8)}...
+                    </td>
 
-      </div>
+                    <td className="py-4 font-medium">
+                      {alert.disaster_type}
+                      {alert.voice_detected && (
+                        <span className="ml-1 text-[10px] text-red-600">🔊</span>
+                      )}
+                    </td>
+
+                    <td className="py-4 text-xs text-gray-600">
+                      {locationStr}
+                    </td>
+
+                    <td className="py-4">
+                      <span
+                        className={`px-3 py-1 rounded-full text-xs font-medium ${
+                          severity === "Critical"
+                            ? "bg-red-100 text-red-700"
+                            : severity === "High"
+                            ? "bg-orange-100 text-orange-700"
+                            : "bg-yellow-100 text-yellow-700"
+                        }`}
+                      >
+                        {severity}
+                      </span>
+                    </td>
+
+                    <td className="py-4">
+                      <span className="px-3 py-1 rounded-full text-xs font-medium bg-blue-100 text-blue-700">
+                        Received
+                      </span>
+                    </td>
+
+                    <td className="py-4 text-gray-700">
+                      {alert.hop_count}
+                    </td>
+
+                    <td className="py-4">
+                      {time}
+                    </td>
+
+                    <td className="py-4 text-gray-500">
+                      {date}
+                    </td>
+
+                  </tr>
+                );
+              })}
+
+            </tbody>
+
+          </table>
+
+          {filteredAlerts.length === 0 && (
+            <div className="text-center py-10 text-gray-500">
+              {alerts.length === 0
+                ? "No SOS alerts have been recorded yet."
+                : "No alerts match your current filters."}
+            </div>
+          )}
+
+        </div>
+      )}
 
     </div>
   );

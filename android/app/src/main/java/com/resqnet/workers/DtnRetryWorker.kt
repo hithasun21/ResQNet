@@ -29,6 +29,13 @@ class DtnRetryWorker(
 
             app.dtnQueueManager.processRetryBatch()
 
+            if (app.connectivityMonitor.hasInternet.value) {
+                try {
+                    app.analyticsRepository.uploadUnsyncedAnalytics()
+                } catch (_: Exception) {
+                }
+            }
+
             Result.success()
         } catch (e: Exception) {
             Result.retry()

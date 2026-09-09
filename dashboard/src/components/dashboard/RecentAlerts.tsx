@@ -1,10 +1,27 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { getBackendUrl } from "@/lib/api";
 
 interface AlertLocation {
   latitude: number;
   longitude: number;
+}
+
+interface RescueContext {
+  risk_level: string;
+  risk_score: number;
+  scoring_factors?: string[];
+  nearest_rescue_team?: {
+    name: string;
+    distance_km: number;
+    eta_minutes: number;
+  };
+  nearest_safe_zone?: {
+    name: string;
+    distance_km: number;
+  };
+  recommended_action?: string;
 }
 
 interface Alert {
@@ -16,6 +33,7 @@ interface Alert {
   ttl: number;
   hop_count: number;
   location: AlertLocation;
+  context?: RescueContext;
 }
 
 export default function RecentAlerts() {
@@ -23,9 +41,7 @@ export default function RecentAlerts() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
-  const API_URL =
-    process.env.NEXT_PUBLIC_API_URL ||
-    "http://localhost:8000";
+
 
   useEffect(() => {
     let cancelled = false;
@@ -35,7 +51,7 @@ export default function RecentAlerts() {
         setLoading(true);
         setError("");
 
-        const response = await fetch(`${API_URL}/alerts`, {
+        const response = await fetch(`${getBackendUrl()}/alerts`, {
           cache: "no-store",
         });
 
@@ -67,10 +83,13 @@ export default function RecentAlerts() {
 
     fetchAlerts();
 
+    const interval = setInterval(fetchAlerts, 10000);
+
     return () => {
       cancelled = true;
+      clearInterval(interval);
     };
-  }, [API_URL]);
+  }, []);
 
   return (
     <div className="bg-white rounded-xl shadow p-6">
@@ -118,6 +137,10 @@ export default function RecentAlerts() {
                 </th>
 
                 <th className="text-left py-3">
+                  Severity &amp; Nearest Rescue
+                </th>
+
+                <th className="text-left py-3">
                   Status
                 </th>
               </tr>
@@ -133,19 +156,28 @@ export default function RecentAlerts() {
                     key={`${alert.message_id}-${index}`}
                     className="border-b hover:bg-gray-50"
                   >
-                    <td className="py-4">
-                      {alert.message_id}
+                    <td className="py-4 font-mono text-xs text-gray-700">
+                      {alert.message_id.slice(0, 8)}...
                     </td>
 
-                    <td>
+                    <td className="font-semibold text-gray-900">
                       {alert.disaster_type}
+                      {alert.voice_detected && (
+                        <span className="ml-2 inline-block px-1.5 py-0.5 text-[10px] bg-red-100 text-red-700 rounded font-normal">
+                          🔊 Voice
+                        </span>
+                      )}
                     </td>
 
                     <td>
-                      {alert.priority}
+                      <span className={`px-2 py-0.5 rounded text-xs font-semibold ${
+                        alert.priority <= 1 ? "bg-red-100 text-red-700" : "bg-yellow-100 text-yellow-800"
+                      }`}>
+                        P{alert.priority}
+                      </span>
                     </td>
 
-                    <td>
+                    <td className="text-xs text-gray-600">
                       {Number.isFinite(latitude) &&
                       Number.isFinite(longitude)
                         ? `${latitude.toFixed(
@@ -154,7 +186,35 @@ export default function RecentAlerts() {
                         : "Invalid location"}
                     </td>
 
-                    <td className="text-green-600 font-medium">
+                    <td>
+                      {alert.context ? (
+                        <div className="text-xs">
+                          <span
+                            className={`inline-block px-1.5 py-0.5 rounded text-[10px] font-bold text-white mr-2 ${
+                              alert.context.risk_level === "CRITICAL"
+                                ? "bg-red-600"
+                                : alert.context.risk_level === "HIGH"
+                                ? "bg-orange-500"
+                                : "bg-blue-600"
+                            }`}
+                          >
+                            {alert.context.risk_level}
+                          </span>
+                          <span className="text-gray-700 font-medium">
+                            {alert.context.nearest_rescue_team?.name || "Assigned"}
+                          </span>
+                          {alert.context.nearest_rescue_team && (
+                            <span className="text-gray-500 text-[11px] block">
+                              {alert.context.nearest_rescue_team.distance_km} km away (~{alert.context.nearest_rescue_team.eta_minutes}m)
+                            </span>
+                          )}
+                        </div>
+                      ) : (
+                        <span className="text-xs text-gray-400">Analyzing...</span>
+                      )}
+                    </td>
+
+                    <td className="text-green-600 font-medium text-xs">
                       Received
                     </td>
                   </tr>

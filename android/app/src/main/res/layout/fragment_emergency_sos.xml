@@ -31,10 +31,24 @@
             android:textColor="@color/text_secondary"
             android:text="Mode: Offline Mesh" />
 
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:textColor="@color/text_secondary"
+            android:text="Disaster Type:" />
+
+        <Spinner
+            android:id="@+id/spinnerDisasterType"
+            android:layout_width="wrap_content"
+            android:layout_height="48dp"
+            android:layout_marginTop="4dp"
+            android:backgroundTint="@color/text_primary" />
+
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btnSOS"
             style="@style/SOSButton"
-            android:layout_marginTop="32dp"
+            android:layout_marginTop="20dp"
             android:text="@string/sos_button" />
 
         <ProgressBar

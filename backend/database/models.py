@@ -40,3 +40,29 @@ class PacketMetrics(Base):
     ttl = Column(Integer)
 
     delivery_time = Column(Float)
+
+
+class SOSContext(Base):
+    __tablename__ = "sos_contexts"
+
+    id = Column(Integer, primary_key=True, index=True)
+
+    message_id = Column(String, unique=True, index=True, nullable=False)
+
+    risk_level = Column(String, nullable=False)
+
+    risk_score = Column(Float, nullable=False)
+
+    factors_json = Column(String, default="[]")
+
+    nearest_rescue_team = Column(String)
+
+    rescue_distance_km = Column(Float)
+
+    rescue_eta_minutes = Column(Integer)
+
+    nearest_safe_zone = Column(String)
+
+    safe_zone_distance_km = Column(Float)
+
+    recommended_action = Column(String)

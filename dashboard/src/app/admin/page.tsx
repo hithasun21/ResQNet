@@ -1,3 +1,6 @@
+"use client";
+
+import { useEffect, useState, useCallback } from "react";
 import Link from "next/link";
 import {
   Network,
@@ -10,8 +13,73 @@ import {
 import MainLayout from "@/components/layout/MainLayout";
 import MeshStatus from "@/components/dashboard/MeshStatus";
 import GatewayStatus from "@/components/dashboard/GatewayStatus";
+import { getBackendUrl } from "@/lib/api";
+
+interface DashboardStats {
+  total_sos: number;
+  active_sos: number;
+  packets_relayed: number;
+  packets_delivered: number;
+  packets_dropped: number;
+  packet_loss: number;
+}
+
+interface PacketAnalytics {
+  total_packets: number;
+  delivered_packets: number;
+  dropped_packets: number;
+  packet_delivery_ratio: number;
+  packet_drop_ratio: number;
+}
 
 export default function AdminPage() {
+  const [dashStats, setDashStats] = useState<DashboardStats | null>(null);
+  const [packetStats, setPacketStats] = useState<PacketAnalytics | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  const fetchStats = useCallback(async () => {
+    try {
+      const [dashRes, packetRes] = await Promise.all([
+        fetch(`${getBackendUrl()}/dashboard`, { cache: "no-store" }),
+        fetch(`${getBackendUrl()}/packet-analytics`, { cache: "no-store" }),
+      ]);
+
+      if (dashRes.ok) {
+        const d: DashboardStats = await dashRes.json();
+        setDashStats(d);
+      }
+
+      if (packetRes.ok) {
+        const p: PacketAnalytics = await packetRes.json();
+        setPacketStats(p);
+      }
+    } catch (err) {
+      console.error("Admin stats fetch error:", err);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchStats();
+    const interval = setInterval(fetchStats, 15000);
+    return () => clearInterval(interval);
+  }, [fetchStats]);
+
+  const fmt = (n: number | undefined) =>
+    n !== undefined ? n.toLocaleString() : "—";
+
+  const deliveryRate =
+    packetStats && packetStats.total_packets > 0
+      ? ((packetStats.packet_delivery_ratio ?? 0) * 100).toFixed(1) + "%"
+      : dashStats && dashStats.packets_relayed > 0
+      ? (
+          ((dashStats.packets_relayed - dashStats.packets_dropped) /
+            dashStats.packets_relayed) *
+          100
+        ).toFixed(1) + "%"
+      : "—";
+
   return (
     <MainLayout>
       <div className="space-y-8">
@@ -34,19 +102,17 @@ export default function AdminPage() {
             <p className="text-sm text-gray-500">
               Packets Received
             </p>
-
             <p className="text-3xl font-bold mt-2 text-blue-600">
-              15,842
+              {loading ? "..." : fmt(packetStats?.total_packets ?? dashStats?.packets_relayed)}
             </p>
           </div>
 
           <div className="bg-white rounded-2xl shadow p-6">
             <p className="text-sm text-gray-500">
-              Packets Relayed
+              Packets Delivered
             </p>
-
             <p className="text-3xl font-bold mt-2 text-purple-600">
-              12,486
+              {loading ? "..." : fmt(packetStats?.delivered_packets ?? dashStats?.packets_delivered)}
             </p>
           </div>
 
@@ -54,9 +120,8 @@ export default function AdminPage() {
             <p className="text-sm text-gray-500">
               Packets Dropped
             </p>
-
             <p className="text-3xl font-bold mt-2 text-red-600">
-              426
+              {loading ? "..." : fmt(packetStats?.dropped_packets ?? dashStats?.packets_dropped)}
             </p>
           </div>
 
@@ -64,9 +129,8 @@ export default function AdminPage() {
             <p className="text-sm text-gray-500">
               Delivery Rate
             </p>
-
             <p className="text-3xl font-bold mt-2 text-green-600">
-              96.8%
+              {loading ? "..." : deliveryRate}
             </p>
           </div>
 

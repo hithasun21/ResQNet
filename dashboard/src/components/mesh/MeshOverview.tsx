@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { getBackendUrl } from "@/lib/api";
 import {
   Send,
   CheckCircle,
@@ -24,7 +25,7 @@ export default function MeshOverview() {
     const fetchLivePackets = async () => {
       try {
         const response = await fetch(
-          `${process.env.NEXT_PUBLIC_API_URL}/live-packets`
+          `${getBackendUrl()}/live-packets`
         );
 
         if (!response.ok) {
@@ -72,34 +73,35 @@ export default function MeshOverview() {
     );
   }
 
-  const networkHealth = 100 - stats.packet_loss;
+  const deliveryHealth =
+    stats.sent > 0 ? `${(100 - stats.packet_loss).toFixed(1)}%` : "No traffic";
 
   const cards = [
     {
       title: "Packets Sent",
-      value: stats.sent,
-      description: "Packets transmitted through the mesh",
+      value: stats.sent.toLocaleString(),
+      description: "Packets recorded in network metrics",
       icon: Send,
       color: "text-blue-600",
     },
     {
       title: "Packets Delivered",
-      value: stats.delivered,
+      value: stats.delivered.toLocaleString(),
       description: "Packets successfully delivered",
       icon: CheckCircle,
       color: "text-green-600",
     },
     {
       title: "Packets Dropped",
-      value: stats.dropped,
-      description: "Packets lost during transmission",
+      value: stats.dropped.toLocaleString(),
+      description: "Packets dropped or expired",
       icon: XCircle,
       color: "text-red-600",
     },
     {
-      title: "Network Health",
-      value: `${networkHealth.toFixed(2)}%`,
-      description: "Based on current packet loss",
+      title: "Delivery Health",
+      value: deliveryHealth,
+      description: "Based on recorded packet delivery ratio",
       icon: Activity,
       color: "text-purple-600",
     },

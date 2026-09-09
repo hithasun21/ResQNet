@@ -1,11 +1,3 @@
-const nodes = [
-  { id: "NODE-001", type: "Gateway" },
-  { id: "NODE-002", type: "Node" },
-  { id: "NODE-003", type: "Node" },
-  { id: "NODE-004", type: "Gateway" },
-  { id: "NODE-005", type: "Node" },
-];
-
 export default function MeshTopology() {
   return (
     <div className="bg-white rounded-2xl shadow p-6">
@@ -19,38 +11,23 @@ export default function MeshTopology() {
         </p>
       </div>
 
-      <div className="relative min-h-[280px] bg-gray-50 rounded-xl p-8">
-        <div className="flex flex-wrap items-center justify-center gap-8">
-          {nodes.map((node) => (
-            <div
-              key={node.id}
-              className="flex flex-col items-center"
-            >
-              <div
-                className={`w-16 h-16 rounded-full flex items-center justify-center text-white font-bold shadow ${
-                  node.type === "Gateway"
-                    ? "bg-blue-600"
-                    : "bg-green-600"
-                }`}
-              >
-                {node.type === "Gateway" ? "GW" : "N"}
-              </div>
-
-              <p className="text-sm font-medium mt-2">
-                {node.id}
-              </p>
-
-              <p className="text-xs text-gray-500">
-                {node.type}
-              </p>
-            </div>
-          ))}
+      <div className="min-h-[220px] bg-gray-50 rounded-xl p-8 flex flex-col items-center justify-center text-center">
+        <div className="w-12 h-12 rounded-full bg-slate-200 flex items-center justify-center text-slate-500 font-bold mb-3">
+          N/A
         </div>
 
-        <div className="mt-8 text-center text-xs text-gray-400">
-          Nodes communicate through peer-to-peer mesh links
+        <p className="text-base font-semibold text-gray-700">
+          Topology Telemetry Not Available
+        </p>
+
+        <p className="text-sm text-gray-500 mt-1 max-w-md">
+          Live device-to-device peer links operate locally via Wi-Fi Direct on Android handsets without reporting full network graphs to the central cloud backend.
+        </p>
+
+        <div className="mt-4 px-3 py-1 bg-slate-100 rounded-full text-xs font-medium text-slate-600">
+          Mesh peer discovery managed on local handsets
         </div>
       </div>
     </div>
   );
-}
+}

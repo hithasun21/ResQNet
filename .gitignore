@@ -1,0 +1,29 @@
+# Raw external datasets (Kaggle datasets: EM-DAT, DisasterScope, etc.)
+data/
+data/raw/
+*.csv
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+env/
+venv/
+ENV/
+.venv/
+
+# Environment variables
+.env
+.env.local
+
+# Databases and temporary test artifacts
+*.db-journal
+backend/phase5_backend_results.json
+
+# IDE / OS
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

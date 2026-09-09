@@ -1,30 +1,91 @@
+"use client";
+
+import { useEffect, useState } from "react";
 import MainLayout from "@/components/layout/MainLayout";
 import AlertTable from "@/components/history/AlertTable";
+import { getBackendUrl } from "@/lib/api";
 
-const summary = [
-  {
-    title: "Total Alerts",
-    value: "156",
-    color: "text-blue-600",
-  },
-  {
-    title: "Critical Alerts",
-    value: "24",
-    color: "text-red-600",
-  },
-  {
-    title: "Active Alerts",
-    value: "18",
-    color: "text-orange-600",
-  },
-  {
-    title: "Resolved Alerts",
-    value: "114",
-    color: "text-green-600",
-  },
-];
+interface Alert {
+  message_id: string;
+  priority: number;
+  context?: {
+    risk_level: string;
+  };
+}
+
+interface SummaryItem {
+  title: string;
+  value: string;
+  color: string;
+}
 
 export default function HistoryPage() {
+  const [summary, setSummary] = useState<SummaryItem[]>([
+    { title: "Total Alerts", value: "...", color: "text-blue-600" },
+    { title: "Critical Alerts", value: "...", color: "text-red-600" },
+    { title: "High Priority", value: "...", color: "text-orange-600" },
+    { title: "Voice Distress", value: "...", color: "text-purple-600" },
+  ]);
+
+  useEffect(() => {
+    const fetchSummary = async () => {
+      try {
+        const response = await fetch(`${getBackendUrl()}/alerts`, {
+          cache: "no-store",
+        });
+
+        if (!response.ok) return;
+
+        const data: (Alert & { voice_detected: boolean })[] = await response.json();
+
+        const total = data.length;
+        const critical = data.filter(
+          (a) =>
+            a.context?.risk_level === "CRITICAL" || a.priority <= 1
+        ).length;
+        const high = data.filter(
+          (a) =>
+            a.context?.risk_level === "HIGH" ||
+            (a.priority === 2 && a.context?.risk_level !== "CRITICAL")
+        ).length;
+        const voice = data.filter((a) => a.voice_detected).length;
+
+        setSummary([
+          {
+            title: "Total Alerts",
+            value: total.toLocaleString(),
+            color: "text-blue-600",
+          },
+          {
+            title: "Critical Alerts",
+            value: critical.toLocaleString(),
+            color: "text-red-600",
+          },
+          {
+            title: "High Priority",
+            value: high.toLocaleString(),
+            color: "text-orange-600",
+          },
+          {
+            title: "Voice Distress",
+            value: voice.toLocaleString(),
+            color: "text-purple-600",
+          },
+        ]);
+      } catch (err) {
+        console.error("History summary fetch error:", err);
+        setSummary([
+          { title: "Total Alerts", value: "—", color: "text-blue-600" },
+          { title: "Critical Alerts", value: "—", color: "text-red-600" },
+          { title: "High Priority", value: "—", color: "text-orange-600" },
+          { title: "Voice Distress", value: "—", color: "text-purple-600" },
+        ]);
+      }
+    };
+
+    fetchSummary();
+  }, []);
+
   return (
     <MainLayout>
       <div className="space-y-8">

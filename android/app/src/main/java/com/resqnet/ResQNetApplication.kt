@@ -124,7 +124,8 @@ class ResQNetApplication : Application() {
                 connectivityMonitor = connectivityMonitor,
                 socketManager = socketManager,
                 dtnQueueManager = dtnQueueManager,
-                forwardingEngine = forwardingEngine
+                forwardingEngine = forwardingEngine,
+                locationRepository = locationRepository
             )
 
         meshRepository =

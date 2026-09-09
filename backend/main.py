@@ -3,8 +3,14 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.utils import get_openapi
 from pydantic import BaseModel
 
+import json
 from database.db import engine, SessionLocal
-from database.models import SOSData, PacketMetrics
+from database.models import SOSData, PacketMetrics, SOSContext
+import warnings
+import services.context_analyzer as context_analyzer
+from services.ml_severity import predict_severity as ml_predict_severity
+from services.historical_lookup import lookup_historical_context
+from services.country_resolver import resolve_country_iso
 
 from routers.disaster_info import router as disaster_router
 from routers.analytics import router as analytics_router
@@ -22,6 +28,7 @@ from routers.live_packets import router as live_packet_router
 
 SOSData.metadata.create_all(bind=engine)
 PacketMetrics.metadata.create_all(bind=engine)
+SOSContext.metadata.create_all(bind=engine)
 
 
 # ---------------------------------------------------------
@@ -165,10 +172,36 @@ def receive_sos(data: SOSRequest):
         db.commit()
         db.refresh(sos_entry)
 
+        # Context Analysis (Geospatial proximity + Multi-factor Risk + Rescue Action)
+        context_data = context_analyzer.analyze_and_store_context(db, sos_entry)
+
+        # ML Severity Prediction (DisasterScope model — modelled estimate)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            ml_context = ml_predict_severity(
+                disaster_type=data.disaster_type,
+                priority=data.priority,
+                voice_detected=data.voice_detected,
+                hop_count=data.hop_count,
+            )
+
+        # Resolve country ISO code from coordinates for location-conditioned historical context
+        iso_code = resolve_country_iso(data.location.latitude, data.location.longitude)
+
+        # Historical context from EM-DAT lookup (post-event reference only)
+        historical_context = lookup_historical_context(
+            iso_code=iso_code,
+            disaster_type=data.disaster_type,
+        )
+
         return {
             "success": True,
-            "status": "SOS stored successfully",
+            "message": "SOS stored successfully",
+            "ack_id": None,
             "message_id": data.message_id,
+            "context": context_data,
+            "ml_context": ml_context,
+            "historical_context": historical_context,
         }
 
     except Exception as e:
@@ -214,19 +247,23 @@ def sync_packets(data: SyncPacketsRequest):
                 duplicate_count += 1
                 continue
 
-            db.add(
-                SOSData(
-                    message_id=packet.message_id,
-                    timestamp=packet.timestamp,
-                    latitude=packet.location.latitude,
-                    longitude=packet.location.longitude,
-                    disaster_type=packet.disaster_type,
-                    priority=packet.priority,
-                    voice_detected=packet.voice_detected,
-                    ttl=packet.ttl,
-                    hop_count=packet.hop_count,
-                )
+            new_entry = SOSData(
+                message_id=packet.message_id,
+                timestamp=packet.timestamp,
+                latitude=packet.location.latitude,
+                longitude=packet.location.longitude,
+                disaster_type=packet.disaster_type,
+                priority=packet.priority,
+                voice_detected=packet.voice_detected,
+                ttl=packet.ttl,
+                hop_count=packet.hop_count,
             )
+            db.add(new_entry)
+            db.commit()
+            db.refresh(new_entry)
+
+            # Analyze and persist emergency context
+            context_analyzer.analyze_and_store_context(db, new_entry)
 
             stored_count += 1
 
@@ -267,10 +304,57 @@ def get_alerts():
     try:
 
         alerts = db.query(SOSData).all()
+        contexts = {c.message_id: c for c in db.query(SOSContext).all()}
 
         result = []
 
         for alert in alerts:
+
+            ctx = contexts.get(alert.message_id)
+            if ctx:
+                ctx_dict = {
+                    "risk_level": ctx.risk_level,
+                    "risk_score": ctx.risk_score,
+                    "scoring_factors": json.loads(ctx.factors_json) if ctx.factors_json else [],
+                    "nearest_rescue_team": {
+                        "name": ctx.nearest_rescue_team,
+                        "distance_km": ctx.rescue_distance_km,
+                        "eta_minutes": ctx.rescue_eta_minutes,
+                    },
+                    "nearest_safe_zone": {
+                        "name": ctx.nearest_safe_zone,
+                        "distance_km": ctx.safe_zone_distance_km,
+                    },
+                    "recommended_action": ctx.recommended_action,
+                }
+            else:
+                ctx_dict = context_analyzer.analyze_sos_context(
+                    latitude=alert.latitude,
+                    longitude=alert.longitude,
+                    disaster_type=alert.disaster_type,
+                    priority=alert.priority,
+                    voice_detected=alert.voice_detected,
+                    hop_count=alert.hop_count,
+                )
+
+            # ML severity prediction for each alert (suppress sklearn feature name warnings)
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                ml_ctx = ml_predict_severity(
+                    disaster_type=alert.disaster_type,
+                    priority=alert.priority,
+                    voice_detected=alert.voice_detected,
+                    hop_count=alert.hop_count,
+                )
+
+            # Resolve country ISO code from coordinates
+            iso_code = resolve_country_iso(alert.latitude, alert.longitude)
+
+            # Historical reference context
+            hist_ctx = lookup_historical_context(
+                iso_code=iso_code,
+                disaster_type=alert.disaster_type,
+            )
 
             result.append(
                 {
@@ -285,11 +369,67 @@ def get_alerts():
                         "latitude": alert.latitude,
                         "longitude": alert.longitude,
                     },
+                    "context": ctx_dict,
+                    "ml_context": ml_ctx,
+                    "historical_context": hist_ctx,
                 }
             )
 
         return result
 
+    finally:
+        db.close()
+
+
+@app.get("/alerts/{message_id}/context")
+def get_alert_context(message_id: str):
+    """
+    Dedicated endpoint to retrieve explainable emergency context and
+    rescue prioritization details for a specific SOS alert.
+    """
+    db = SessionLocal()
+    try:
+        alert = db.query(SOSData).filter(SOSData.message_id == message_id).first()
+        if not alert:
+            return {"error": "Alert not found", "message_id": message_id}
+
+        ctx = db.query(SOSContext).filter(SOSContext.message_id == message_id).first()
+        if ctx:
+            return {
+                "message_id": message_id,
+                "disaster_type": alert.disaster_type,
+                "location": {"latitude": alert.latitude, "longitude": alert.longitude},
+                "priority": alert.priority,
+                "voice_detected": alert.voice_detected,
+                "risk_level": ctx.risk_level,
+                "risk_score": ctx.risk_score,
+                "scoring_factors": json.loads(ctx.factors_json) if ctx.factors_json else [],
+                "nearest_rescue_team": {
+                    "name": ctx.nearest_rescue_team,
+                    "distance_km": ctx.rescue_distance_km,
+                    "eta_minutes": ctx.rescue_eta_minutes,
+                },
+                "nearest_safe_zone": {
+                    "name": ctx.nearest_safe_zone,
+                    "distance_km": ctx.safe_zone_distance_km,
+                },
+                "recommended_action": ctx.recommended_action,
+            }
+
+        analysis = context_analyzer.analyze_sos_context(
+            latitude=alert.latitude,
+            longitude=alert.longitude,
+            disaster_type=alert.disaster_type,
+            priority=alert.priority,
+            voice_detected=alert.voice_detected,
+            hop_count=alert.hop_count,
+        )
+        return {
+            "message_id": message_id,
+            "disaster_type": alert.disaster_type,
+            "location": {"latitude": alert.latitude, "longitude": alert.longitude},
+            **analysis,
+        }
     finally:
         db.close()
 
@@ -316,22 +456,25 @@ def get_dashboard():
 
         total_sos = db.query(SOSData).count()
 
-        active_sos = (
-            db.query(SOSData)
-            .filter(SOSData.priority >= 3)
-            .count()
-        )
+        # All stored SOS records represent active emergency events
+        # Priority 0/1 = highest urgency in Android; no threshold makes sense here
+        active_sos = total_sos
 
         # -------------------------------------------------
         # Packet statistics
         # -------------------------------------------------
 
+        from sqlalchemy import func
+
         total_packets = db.query(PacketMetrics).count()
+
+        _DELIVERED = ("SUCCESS", "DELIVERED", "SENT")
+        _DROPPED = ("DROPPED",)
 
         delivered_packets = (
             db.query(PacketMetrics)
             .filter(
-                PacketMetrics.status == "Delivered"
+                func.upper(PacketMetrics.status).in_(_DELIVERED)
             )
             .count()
         )
@@ -339,7 +482,7 @@ def get_dashboard():
         dropped_packets = (
             db.query(PacketMetrics)
             .filter(
-                PacketMetrics.status == "Dropped"
+                func.upper(PacketMetrics.status).in_(_DROPPED)
             )
             .count()
         )

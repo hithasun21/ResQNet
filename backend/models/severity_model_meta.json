@@ -1,0 +1,91 @@
+{
+  "dataset": "DisasterScope (drone_disaster_area_identification_dataset.csv)",
+  "note": "Dataset is synthetically generated. Accuracy figures are measured on synthetic labels. DO NOT report these as real-world field-validated accuracy. Outputs are labelled 'modelled estimate' in the API.",
+  "inference_distribution_mismatch": "DisasterScope training data contains continuous, sensor-rich drone observations (varying temperature, humidity, wind speed, air quality index, water level, vegetation cover). In contrast, runtime SOS inference derives several environmental features from deterministic disaster-type defaults and heuristic mappings from SOS priority, voice detection, and hop count. The model operates in a constrained subspace of the training feature distribution at inference time.",
+  "field_validation_status": "NOT field-validated. Modelled estimate / advisory only.",
+  "split_strategy": "strictly chronological temporal split \u2014 train 71%, val 14%, test 14%",
+  "train_timestamp_range": [
+    "2018-01-01 00:00:00",
+    "2022-12-21 10:00:00"
+  ],
+  "val_timestamp_range": [
+    "2022-12-21 11:00:00",
+    "2023-12-14 09:00:00"
+  ],
+  "test_timestamp_range": [
+    "2023-12-14 10:00:00",
+    "2024-12-31 23:00:00"
+  ],
+  "model": "RandomForestClassifier(n_estimators=100, max_depth=12)",
+  "feature_cols": [
+    "temperature",
+    "humidity",
+    "wind_speed",
+    "air_quality_index",
+    "water_level",
+    "building_damage_level",
+    "road_condition",
+    "infrastructure_status",
+    "vegetation_cover",
+    "people_detected",
+    "heat_signatures",
+    "hazardous_material_detected",
+    "affected_area_type_Collapsed Structure",
+    "affected_area_type_Fire-Damaged",
+    "affected_area_type_Flooded",
+    "affected_area_type_Unblocked"
+  ],
+  "results": {
+    "disaster_severity_level": {
+      "test_accuracy": 0.6057
+    },
+    "immediate_action_required": {
+      "test_accuracy": 0.6013
+    },
+    "survivor_presence_likelihood": {
+      "test_accuracy": 0.698
+    }
+  },
+  "top_features_severity": [
+    {
+      "feature": "temperature",
+      "importance": 0.2419
+    },
+    {
+      "feature": "air_quality_index",
+      "importance": 0.0843
+    },
+    {
+      "feature": "people_detected",
+      "importance": 0.0807
+    },
+    {
+      "feature": "wind_speed",
+      "importance": 0.0778
+    },
+    {
+      "feature": "humidity",
+      "importance": 0.0752
+    },
+    {
+      "feature": "heat_signatures",
+      "importance": 0.0667
+    },
+    {
+      "feature": "building_damage_level",
+      "importance": 0.0632
+    },
+    {
+      "feature": "vegetation_cover",
+      "importance": 0.0629
+    },
+    {
+      "feature": "water_level",
+      "importance": 0.0622
+    },
+    {
+      "feature": "road_condition",
+      "importance": 0.0525
+    }
+  ]
+}

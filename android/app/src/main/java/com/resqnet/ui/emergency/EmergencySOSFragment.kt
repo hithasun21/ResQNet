@@ -33,8 +33,17 @@ class EmergencySOSFragment : Fragment() {
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
 
+        val disasterTypes = arrayOf("SOS", "FLOOD", "EARTHQUAKE", "FIRE", "CYCLONE")
+        val adapter = android.widget.ArrayAdapter(
+            requireContext(),
+            android.R.layout.simple_spinner_dropdown_item,
+            disasterTypes
+        )
+        binding.spinnerDisasterType.adapter = adapter
+
         binding.btnSOS.setOnClickListener {
-            viewModel.triggerManualSOS()
+            val selectedType = binding.spinnerDisasterType.selectedItem?.toString() ?: "SOS"
+            viewModel.triggerManualSOS(selectedType)
         }
 
         viewModel.sosState.observe(viewLifecycleOwner) { state ->

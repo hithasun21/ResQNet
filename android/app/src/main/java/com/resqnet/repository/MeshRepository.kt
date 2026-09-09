@@ -2,6 +2,7 @@ package com.resqnet.repository
 
 import android.content.Context
 import android.net.wifi.p2p.WifiP2pInfo
+import com.resqnet.data.LocationRepository
 import com.resqnet.database.ResQNetDatabase
 import com.resqnet.database.entities.NodeDeviceEntity
 import com.resqnet.database.entities.PacketLogEntity
@@ -20,6 +21,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 
 /**
@@ -39,7 +41,8 @@ class MeshRepository(
     connectivityMonitor: ConnectivityMonitor,
     val socketManager: MeshSocketManager,
     val dtnQueueManager: DtnQueueManager,
-    private val forwardingEngine: MeshForwardingEngine
+    private val forwardingEngine: MeshForwardingEngine,
+    private val locationRepository: LocationRepository? = null
 ) {
 
     private val appContext =
@@ -92,13 +95,16 @@ class MeshRepository(
             .hasInternet,
 
         wifiDirectManager
-            .isDiscovering
+            .isDiscovering,
+
+        locationRepository?.isGpsAcquired ?: flowOf(true)
 
     ) {
             peerCount,
             pending,
             hasInternet,
-            discovering ->
+            discovering,
+            gpsActive ->
 
         ConnectionState(
 
@@ -119,6 +125,9 @@ class MeshRepository(
             transmissionMode =
                 gatewayDetector
                     .getTransmissionMode(),
+
+            gpsEnabled =
+                gpsActive,
 
             pendingPacketCount =
                 pending

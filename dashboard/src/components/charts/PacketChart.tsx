@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { getBackendUrl } from "@/lib/api";
 import {
   BarChart,
   Bar,
@@ -28,7 +29,7 @@ export default function PacketChart() {
     const fetchPacketAnalytics = async () => {
       try {
         const response = await fetch(
-          `${process.env.NEXT_PUBLIC_API_URL}/packet-analytics`
+          `${getBackendUrl()}/packet-analytics`
         );
 
         if (!response.ok) {

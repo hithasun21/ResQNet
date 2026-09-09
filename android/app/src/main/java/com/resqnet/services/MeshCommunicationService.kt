@@ -45,6 +45,12 @@ class MeshCommunicationService : Service() {
         serviceScope.launch {
             while (isActive) {
                 app.meshRepository.dtnQueueManager.processRetryBatch()
+                if (app.connectivityMonitor.hasInternet.value) {
+                    try {
+                        app.analyticsRepository.uploadUnsyncedAnalytics()
+                    } catch (_: Exception) {
+                    }
+                }
                 delay(30_000)
             }
         }

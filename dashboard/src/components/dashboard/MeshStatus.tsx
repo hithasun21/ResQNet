@@ -1,43 +1,99 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { getBackendUrl } from "@/lib/api";
+
+interface PacketAnalytics {
+  total_packets: number;
+  delivered_packets: number;
+  dropped_packets: number;
+  packet_delivery_ratio: number;
+}
+
 export default function MeshStatus() {
+  const [analytics, setAnalytics] = useState<PacketAnalytics | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const fetchAnalytics = async () => {
+      try {
+        const res = await fetch(`${getBackendUrl()}/packet-analytics`, {
+          cache: "no-store",
+        });
+        if (res.ok) {
+          const data: PacketAnalytics = await res.json();
+          if (!cancelled) {
+            setAnalytics(data);
+          }
+        }
+      } catch (err) {
+        console.error("MeshStatus fetch error:", err);
+      } finally {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      }
+    };
+
+    fetchAnalytics();
+    const interval = setInterval(fetchAnalytics, 15000);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
+  }, []);
+
+  const deliveryHealthDisplay = () => {
+    if (loading) return "...";
+    if (!analytics || analytics.total_packets === 0) {
+      return <span className="text-gray-400 font-medium">No traffic recorded</span>;
+    }
+    const ratio = analytics.packet_delivery_ratio;
+    const pct = (ratio * 100).toFixed(1);
+    const colorClass =
+      ratio >= 0.7
+        ? "text-green-600"
+        : ratio >= 0.3
+        ? "text-orange-500"
+        : "text-red-600";
+    return <span className={`font-bold ${colorClass}`}>{pct}% (PDR)</span>;
+  };
+
   return (
     <div className="bg-white rounded-2xl shadow p-6">
-
       <h2 className="text-2xl font-bold mb-6">
         Mesh Network Status
       </h2>
 
       <div className="space-y-4">
-
-        <div className="flex justify-between">
+        <div className="flex justify-between items-center">
           <span>Connected Nodes</span>
-          <span className="font-bold text-green-600">
-            127
+          <span className="text-gray-400 font-medium">
+            Not available
           </span>
         </div>
 
-        <div className="flex justify-between">
+        <div className="flex justify-between items-center">
           <span>Gateway Devices</span>
-          <span className="font-bold text-blue-600">
-            9
+          <span className="text-gray-400 font-medium">
+            Not available
           </span>
         </div>
 
-        <div className="flex justify-between">
+        <div className="flex justify-between items-center">
           <span>Packets Waiting</span>
-          <span className="font-bold text-orange-500">
-            34
+          <span className="text-gray-400 font-medium">
+            Not measured
           </span>
         </div>
 
-        <div className="flex justify-between">
-          <span>Network Health</span>
-          <span className="font-bold text-green-600">
-            Excellent
-          </span>
+        <div className="flex justify-between items-center">
+          <span>Delivery Health</span>
+          {deliveryHealthDisplay()}
         </div>
-
       </div>
-
     </div>
   );
-}
+}

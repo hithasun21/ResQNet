@@ -46,7 +46,8 @@ class SOSRepository(
     suspend fun triggerSOS(
         priority: PacketPriority = PacketPriority.HIGH,
         voiceDetected: Boolean = false,
-        silentMode: Boolean = false
+        silentMode: Boolean = false,
+        disasterType: String = "SOS"
     ): Result<MeshPacket> {
 
         val location = locationRepository.getLastLocation()
@@ -78,7 +79,8 @@ class SOSRepository(
             payloadHash = "",
             silentMode = silentMode,
             accuracyMeters = location.accuracyMeters,
-            routePath = listOf(deviceId)
+            routePath = listOf(deviceId),
+            disasterType = disasterType
         ).let {
             it.copy(payloadHash = PacketHasher.hash(it))
         }
@@ -123,7 +125,7 @@ class SOSRepository(
         val request = SendSOSRequest(
             messageId = packet.messageId,
 
-            disasterType = "SOS",
+            disasterType = packet.disasterType,
 
             priority = packet.priority,
 

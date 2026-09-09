@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import "leaflet/dist/leaflet.css";
+import { getBackendUrl } from "@/lib/api";
 
 import {
   MapContainer,
@@ -34,6 +35,22 @@ interface AlertLocation {
   longitude: number;
 }
 
+export interface RescueContext {
+  risk_level: string;
+  risk_score: number;
+  scoring_factors?: string[];
+  nearest_rescue_team?: {
+    name: string;
+    distance_km: number;
+    eta_minutes: number;
+  };
+  nearest_safe_zone?: {
+    name: string;
+    distance_km: number;
+  };
+  recommended_action?: string;
+}
+
 interface Alert {
   message_id: string;
   disaster_type: string;
@@ -43,6 +60,7 @@ interface Alert {
   ttl: number;
   hop_count: number;
   location: AlertLocation;
+  context?: RescueContext;
 }
 
 // ---------------------------------------------------------
@@ -96,9 +114,7 @@ export default function MapView() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
-  const API_URL =
-    process.env.NEXT_PUBLIC_API_URL ||
-    "http://localhost:8000";
+
 
   // -------------------------------------------------------
   // Fetch SOS alerts
@@ -112,7 +128,7 @@ export default function MapView() {
         setLoading(true);
         setError("");
 
-        const response = await fetch(`${API_URL}/alerts`, {
+        const response = await fetch(`${getBackendUrl()}/alerts`, {
           cache: "no-store",
         });
 
@@ -144,10 +160,13 @@ export default function MapView() {
 
     fetchAlerts();
 
+    const interval = setInterval(fetchAlerts, 10000);
+
     return () => {
       cancelled = true;
+      clearInterval(interval);
     };
-  }, [API_URL]);
+  }, []);
 
   // -------------------------------------------------------
   // Render
@@ -220,38 +239,64 @@ export default function MapView() {
               position={[latitude, longitude]}
             >
               <Popup>
-                <div>
-                  <strong>SOS Alert</strong>
+                <div className="text-xs space-y-1.5 min-w-[200px]">
+                  <div className="flex items-center justify-between border-b pb-1">
+                    <strong className="text-sm text-red-600 font-bold">
+                      {alert.disaster_type} SOS
+                    </strong>
+                    {alert.context?.risk_level && (
+                      <span
+                        className={`px-1.5 py-0.5 rounded text-[10px] font-semibold text-white ${
+                          alert.context.risk_level === "CRITICAL"
+                            ? "bg-red-600"
+                            : alert.context.risk_level === "HIGH"
+                            ? "bg-orange-500"
+                            : "bg-blue-600"
+                        }`}
+                      >
+                        {alert.context.risk_level} ({Math.round(alert.context.risk_score * 100)}%)
+                      </span>
+                    )}
+                  </div>
 
-                  <br />
+                  <div>
+                    <span className="font-semibold text-gray-700">Location:</span>{" "}
+                    {latitude.toFixed(4)}, {longitude.toFixed(4)}
+                  </div>
 
-                  Message ID: {alert.message_id}
+                  {alert.voice_detected && (
+                    <div className="bg-red-50 text-red-700 px-1.5 py-0.5 rounded font-medium text-[11px]">
+                      🔊 Audio Voice Distress Detected
+                    </div>
+                  )}
 
-                  <br />
+                  {alert.context?.nearest_rescue_team && (
+                    <div className="bg-blue-50 text-blue-900 p-1.5 rounded">
+                      <span className="font-semibold">Nearest Team:</span>{" "}
+                      {alert.context.nearest_rescue_team.name}
+                      <br />
+                      <span className="text-[11px] text-blue-700">
+                        {alert.context.nearest_rescue_team.distance_km} km away (ETA ~{alert.context.nearest_rescue_team.eta_minutes} min)
+                      </span>
+                    </div>
+                  )}
 
-                  Disaster: {alert.disaster_type}
+                  {alert.context?.nearest_safe_zone && (
+                    <div>
+                      <span className="font-semibold text-gray-700">Safe Zone:</span>{" "}
+                      {alert.context.nearest_safe_zone.name} ({alert.context.nearest_safe_zone.distance_km} km)
+                    </div>
+                  )}
 
-                  <br />
+                  {alert.context?.recommended_action && (
+                    <div className="border-t pt-1 text-[11px] text-gray-800 italic">
+                      <strong>Action:</strong> {alert.context.recommended_action}
+                    </div>
+                  )}
 
-                  Priority: {alert.priority}
-
-                  <br />
-
-                  Voice Detected:{" "}
-                  {alert.voice_detected ? "Yes" : "No"}
-
-                  <br />
-
-                  Hop Count: {alert.hop_count}
-
-                  <br />
-
-                  TTL: {alert.ttl}
-
-                  <br />
-
-                  Location: {latitude.toFixed(4)},{" "}
-                  {longitude.toFixed(4)}
+                  <div className="text-[10px] text-gray-400 border-t pt-1">
+                    ID: {alert.message_id.slice(0, 8)}... | Hops: {alert.hop_count}
+                  </div>
                 </div>
               </Popup>
             </Marker>
