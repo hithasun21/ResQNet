@@ -13,6 +13,7 @@ IMPORTANT LIMITATIONS (must be surfaced in API responses):
 The model is loaded once at first call and cached in memory.
 """
 
+import functools
 import os
 import logging
 from typing import Dict, Any, Optional, List
@@ -179,6 +180,7 @@ def sos_to_features(
     }
 
 
+@functools.lru_cache(maxsize=128)
 def predict_severity(
     disaster_type: str = "SOS",
     priority: int = 2,

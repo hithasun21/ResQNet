@@ -66,6 +66,12 @@ interface Alert {
 // ---------------------------------------------------------
 // Automatically move map to SOS locations
 // ---------------------------------------------------------
+// Robust viewport strategy (no hardcoded region):
+// - clustered alerts -> fit bounds over ALL valid locations
+// - geographically distant outlier(s) -> fit bounds over the
+//   largest grid cluster so the map stays operational instead
+//   of collapsing to a world view. ALL markers are still
+//   rendered; only the camera target is restricted.
 
 function MapController({ alerts }: { alerts: Alert[] }) {
   const map = useMap();
@@ -73,8 +79,8 @@ function MapController({ alerts }: { alerts: Alert[] }) {
   useEffect(() => {
     const validLocations = alerts
       .map((alert) => [
-        alert.location.latitude,
-        alert.location.longitude,
+        alert.location?.latitude,
+        alert.location?.longitude,
       ] as [number, number])
       .filter(
         ([latitude, longitude]) =>
@@ -93,8 +99,65 @@ function MapController({ alerts }: { alerts: Alert[] }) {
       return;
     }
 
-    // Multiple SOS locations
-    const bounds = L.latLngBounds(validLocations);
+    // Multiple SOS locations: guard against world-view collapse.
+    // A span > 30 degrees (~3000 km) cannot be an operational cluster.
+    let minLat = validLocations[0][0],
+      maxLat = validLocations[0][0];
+    let minLon = validLocations[0][1], maxLon = validLocations[0][1];
+    for (const [lat, lon] of validLocations) {
+      if (lat < minLat) minLat = lat;
+      if (lat > maxLat) maxLat = lat;
+      if (lon < minLon) minLon = lon;
+      if (lon > maxLon) maxLon = lon;
+    }
+
+    const latSpan = maxLat - minLat;
+    const lonSpan = maxLon - minLon;
+
+    let targetLocations = validLocations;
+    if (latSpan > 30 || lonSpan > 30) {
+      // Densest 10x10-degree grid cell wins (stable for any region,
+      // unlike median filtering which breaks on 50/50 splits).
+      const cellOf = ([lat, lon]: [number, number]) =>
+        `${Math.floor(lat / 10)}:${Math.floor(lon / 10)}`;
+      const cells = new Map<string, [number, number][]>();
+      for (const loc of validLocations) {
+        const key = cellOf(loc);
+        const bucket = cells.get(key);
+        if (bucket) {
+          bucket.push(loc);
+        } else {
+          cells.set(key, [loc]);
+        }
+      }
+      let best: [number, number][] = validLocations;
+      let bestSize = 0;
+      for (const bucket of cells.values()) {
+        if (bucket.length > bestSize) {
+          bestSize = bucket.length;
+          best = bucket;
+        }
+      }
+      if (bestSize > 0) {
+        targetLocations = best;
+      }
+    }
+
+    // Single-cell cluster collapsed to one point -> setView, else fitBounds
+    if (targetLocations.length === 1) {
+      map.setView(targetLocations[0], 13);
+      return;
+    }
+    const tMinLat = Math.min(...targetLocations.map((l) => l[0]));
+    const tMaxLat = Math.max(...targetLocations.map((l) => l[0]));
+    const tMinLon = Math.min(...targetLocations.map((l) => l[1]));
+    const tMaxLon = Math.max(...targetLocations.map((l) => l[1]));
+    if (tMinLat === tMaxLat && tMinLon === tMaxLon) {
+      map.setView(targetLocations[0], 13);
+      return;
+    }
+
+    const bounds = L.latLngBounds(targetLocations);
 
     map.fitBounds(bounds, {
       padding: [50, 50],

@@ -306,6 +306,15 @@ def get_alerts():
         alerts = db.query(SOSData).all()
         contexts = {c.message_id: c for c in db.query(SOSContext).all()}
 
+        # Per-request memoization: many alerts share identical
+        # (disaster_type, priority, voice, hop) combos and identical or
+        # nearby coordinates. ML is additionally cached process-wide via
+        # lru_cache in ml_severity.py; these dicts avoid repeating the
+        # offline country resolution + EM-DAT lookup per row.
+        # EM-DAT stays reference-only; ML stays non-GPS advisory.
+        iso_cache: dict = {}
+        hist_cache: dict = {}
+
         result = []
 
         for alert in alerts:
@@ -347,14 +356,22 @@ def get_alerts():
                     hop_count=alert.hop_count,
                 )
 
-            # Resolve country ISO code from coordinates
-            iso_code = resolve_country_iso(alert.latitude, alert.longitude)
+            # Resolve country ISO code from coordinates (memoized per request)
+            coord_key = (round(float(alert.latitude), 2), round(float(alert.longitude), 2))
+            iso_code = iso_cache.get(coord_key)
+            if iso_code is None and coord_key not in iso_cache:
+                iso_code = resolve_country_iso(alert.latitude, alert.longitude)
+                iso_cache[coord_key] = iso_code
 
-            # Historical reference context
-            hist_ctx = lookup_historical_context(
-                iso_code=iso_code,
-                disaster_type=alert.disaster_type,
-            )
+            # Historical reference context (memoized per request)
+            hist_key = (iso_code, (alert.disaster_type or "SOS").upper())
+            hist_ctx = hist_cache.get(hist_key)
+            if hist_ctx is None and hist_key not in hist_cache:
+                hist_ctx = lookup_historical_context(
+                    iso_code=iso_code,
+                    disaster_type=alert.disaster_type,
+                )
+                hist_cache[hist_key] = hist_ctx
 
             result.append(
                 {
