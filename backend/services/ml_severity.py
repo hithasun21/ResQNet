@@ -89,12 +89,15 @@ _DISASTER_ENV_DEFAULTS: Dict[str, Dict] = {
     },
 }
 
-# Building damage and infrastructure maps from SOS priority
+# Building damage and infrastructure maps from SOS priority.
+# Corrected Phase 4 Step 1 semantics: Android LOW=1 < MEDIUM=2 < HIGH=3.
+# HIGH sender assertion implies severe impact; LOW implies minor impact.
+# Legacy/test value 0 and out-of-range values map to ("Minor", "Intact")
+# and are NEVER promoted above an explicit LOW.
 _PRIORITY_DAMAGE_MAP = {
-    0: ("Severe",   "Severely Damaged"),
-    1: ("Severe",   "Severely Damaged"),
+    1: ("Minor",    "Intact"),
     2: ("Moderate", "Damaged"),
-    3: ("Minor",    "Intact"),
+    3: ("Severe",   "Severely Damaged"),
 }
 
 
@@ -138,8 +141,17 @@ def sos_to_features(
     heat_signatures = 1 if voice_detected else 0
     hazardous = 1 if dtype == "FIRE" else 0
 
-    # Priority → damage/infrastructure
-    clamp_priority = max(0, min(priority, 3))
+    # Priority → damage/infrastructure (corrected LOW=1<MEDIUM=2<HIGH=3 scale).
+    # Out-of-range/legacy values fall back to ("Minor", "Intact") — never
+    # promoted above an explicit LOW sender assertion.
+    try:
+        p_int = int(priority)
+    except (TypeError, ValueError):
+        p_int = 1
+    if p_int not in _PRIORITY_DAMAGE_MAP:
+        clamp_priority = 1
+    else:
+        clamp_priority = p_int
     building_damage, infra_status = _PRIORITY_DAMAGE_MAP.get(
         clamp_priority, ("Minor", "Intact")
     )

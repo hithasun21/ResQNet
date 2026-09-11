@@ -115,13 +115,22 @@ def analyze_sos_context(
         score += 0.20
         factors.append("Acoustic voice distress detected on victim handset (+0.20)")
 
-    # Factor: High / Critical sender priority
-    if priority <= 1:
+    # Factor: Sender priority asserted on the victim handset.
+    # Corrected Phase 4 Step 1 semantics: Android PacketPriority
+    # LOW=1 < MEDIUM=2 < HIGH=3 (higher number = more urgent).
+    # Stored values are sender assertions (input), not the triage decision.
+    # Legacy/test value 0 (and any out-of-range value) is treated as
+    # unknown and receives NO bonus — never promoted above explicit LOW.
+    try:
+        _p = int(priority)
+    except (TypeError, ValueError):
+        _p = -1
+    if _p == 3:
         score += 0.15
-        factors.append("Critical priority tier asserted by victim or emergency sensor (+0.15)")
-    elif priority == 2:
+        factors.append("High sender priority (HIGH=3) asserted by victim or emergency sensor (+0.15)")
+    elif _p == 2:
         score += 0.08
-        factors.append("High priority tier (+0.08)")
+        factors.append("Medium sender priority (MEDIUM=2) (+0.08)")
 
     # Factor: Remote rescue distance (> 5 km)
     if nearest_team["distance_km"] > 5.0:

@@ -2,12 +2,15 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.utils import get_openapi
 from pydantic import BaseModel
+from typing import Optional
+
 
 import json
 from database.db import engine, SessionLocal
 from database.models import SOSData, PacketMetrics, SOSContext
 import warnings
 import services.context_analyzer as context_analyzer
+import services.triage_rank as triage_rank
 from services.ml_severity import predict_severity as ml_predict_severity
 from services.historical_lookup import lookup_historical_context
 from services.country_resolver import resolve_country_iso
@@ -194,6 +197,32 @@ def receive_sos(data: SOSRequest):
             disaster_type=data.disaster_type,
         )
 
+        # Assistive triage rank (Phase 4 Step 1): deterministic, explainable,
+        # rule-based ordering aid for human operators. ML is advisory
+        # corroboration only (ml_agreement) and NEVER sets the numeric rank.
+        # Sender priority is an input, not the final decision.
+        triage_core = triage_rank.compute_triage(
+            priority=data.priority,
+            disaster_type=data.disaster_type,
+            voice_detected=data.voice_detected,
+            hop_count=data.hop_count,
+            ttl=data.ttl,
+            sos_timestamp_ms=data.timestamp,
+            risk_level=context_data.get("risk_level"),
+            risk_score=context_data.get("risk_score"),
+            rescue_distance_km=(context_data.get("nearest_rescue_team") or {}).get("distance_km"),
+        )
+        triage_block = {
+            "rank": triage_core["rank"],
+            "band": triage_core["band"],
+            "factors": triage_core["factors"],
+            "explanation": triage_core["explanation"],
+            "ml_agreement": triage_rank.ml_agreement(
+                triage_core["band"],
+                (ml_context or {}).get("severity_level"),
+            ),
+        }
+
         return {
             "success": True,
             "message": "SOS stored successfully",
@@ -202,6 +231,7 @@ def receive_sos(data: SOSRequest):
             "context": context_data,
             "ml_context": ml_context,
             "historical_context": historical_context,
+            "triage": triage_block,
         }
 
     except Exception as e:
@@ -297,7 +327,7 @@ def sync_packets(data: SyncPacketsRequest):
 # ---------------------------------------------------------
 
 @app.get("/alerts")
-def get_alerts():
+def get_alerts(sort: Optional[str] = None, order: Optional[str] = None):
 
     db = SessionLocal()
 
@@ -373,6 +403,23 @@ def get_alerts():
                 )
                 hist_cache[hist_key] = hist_ctx
 
+            # Assistive triage rank (Phase 4 Step 1): deterministic ordering
+            # aid for human operators. Rule-based only; ML contributes solely
+            # via ml_agreement corroboration, never the numeric rank.
+            # Sender priority is an input (corrected LOW=1<MEDIUM=2<HIGH=3),
+            # not the final decision. Stored values are never rewritten.
+            _triage_core = triage_rank.compute_triage(
+                priority=alert.priority,
+                disaster_type=alert.disaster_type,
+                voice_detected=alert.voice_detected,
+                hop_count=alert.hop_count,
+                ttl=alert.ttl,
+                sos_timestamp_ms=alert.timestamp,
+                risk_level=(ctx_dict or {}).get("risk_level"),
+                risk_score=(ctx_dict or {}).get("risk_score"),
+                rescue_distance_km=((ctx_dict or {}).get("nearest_rescue_team") or {}).get("distance_km"),
+            )
+
             result.append(
                 {
                     "message_id": alert.message_id,
@@ -389,8 +436,41 @@ def get_alerts():
                     "context": ctx_dict,
                     "ml_context": ml_ctx,
                     "historical_context": hist_ctx,
+                    "triage": {
+                        "rank": _triage_core["rank"],
+                        "band": _triage_core["band"],
+                        "factors": _triage_core["factors"],
+                        "explanation": _triage_core["explanation"],
+                        "ml_agreement": triage_rank.ml_agreement(
+                            _triage_core["band"],
+                            (ml_ctx or {}).get("severity_level"),
+                        ),
+                    },
                 }
             )
+
+        # Optional triage ordering (additive; default order unchanged).
+        # ?sort=triage&order=desc|asc sorts a copy by (rank, timestamp);
+        # anything else returns insertion order safely.
+        try:
+            _sort = (sort or "").strip().lower() if isinstance(sort, str) else ""
+            _order = (order or "desc").strip().lower() if isinstance(order, str) else "desc"
+        except Exception:
+            _sort, _order = "", "desc"
+        if _sort == "triage":
+            _reverse = _order != "asc"
+            try:
+                result = sorted(
+                    result,
+                    key=lambda a: (
+                        float((a.get("triage") or {}).get("rank", 0.0)),
+                        int(a.get("timestamp") or 0),
+                        str(a.get("message_id") or ""),
+                    ),
+                    reverse=_reverse,
+                )
+            except Exception:
+                pass
 
         return result
 
@@ -473,8 +553,10 @@ def get_dashboard():
 
         total_sos = db.query(SOSData).count()
 
-        # All stored SOS records represent active emergency events
-        # Priority 0/1 = highest urgency in Android; no threshold makes sense here
+        # All stored SOS records represent active emergency events.
+        # Sender priority semantics (Phase 4 Step 1): Android LOW=1 < MEDIUM=2
+        # < HIGH=3. Stored values are kept verbatim; interpretation happens
+        # in context_analyzer / triage_rank, never by rewriting the database.
         active_sos = total_sos
 
         # -------------------------------------------------

@@ -24,6 +24,23 @@ interface RescueContext {
   recommended_action?: string;
 }
 
+// Phase 4 Step 1 additive backend field. Defensive: older backend
+// responses may not contain triage, so every access must tolerate
+// undefined without breaking the existing alert list.
+interface AssistiveTriage {
+  rank: number;
+  band: string;
+  factors: string[];
+  explanation: string;
+  ml_agreement?: string;
+}
+
+interface ModelledContext {
+  severity_level?: string;
+  available?: boolean;
+  model_note?: string;
+}
+
 interface Alert {
   message_id: string;
   disaster_type: string;
@@ -34,12 +51,112 @@ interface Alert {
   hop_count: number;
   location: AlertLocation;
   context?: RescueContext;
+  ml_context?: ModelledContext;
+  triage?: AssistiveTriage;
+}
+
+type AlertSortMode = "default" | "triage-desc" | "triage-asc";
+
+function alertsUrl(sortMode: AlertSortMode): string {
+  const base = `${getBackendUrl()}/alerts`;
+
+  if (sortMode === "triage-desc") {
+    return `${base}?sort=triage&order=desc`;
+  }
+
+  if (sortMode === "triage-asc") {
+    return `${base}?sort=triage&order=asc`;
+  }
+
+  return base;
+}
+
+// Sender priority semantics (verified Phase 4 Step 1):
+// LOW = 1, MEDIUM = 2, HIGH = 3. Sender priority is an input
+// assertion, not the final rescue decision.
+function priorityStyle(priority: number): string {
+  if (priority >= 3) {
+    return "bg-red-100 text-red-700";
+  }
+
+  if (priority === 2) {
+    return "bg-yellow-100 text-yellow-800";
+  }
+
+  return "bg-gray-100 text-gray-700";
+}
+
+function priorityLabel(priority: number): string {
+  if (priority >= 3) {
+    return "P3 · High";
+  }
+
+  if (priority === 2) {
+    return "P2 · Med";
+  }
+
+  if (priority === 1) {
+    return "P1 · Low";
+  }
+
+  return `P${priority}`;
+}
+
+// Assistive operator prioritization badge. Reuses the existing
+// severity/risk palette (red/orange/blue/gray).
+function triageBadge(band: string): string {
+  switch ((band || "").toUpperCase()) {
+    case "CRITICAL":
+      return "bg-red-600 text-white";
+
+    case "HIGH":
+      return "bg-orange-500 text-white";
+
+    case "MEDIUM":
+      return "bg-blue-600 text-white";
+
+    case "LOW":
+      return "bg-gray-200 text-gray-700";
+
+    default:
+      return "bg-gray-100 text-gray-500";
+  }
+}
+
+function formatRank(rank: unknown): string {
+  if (typeof rank === "number" && Number.isFinite(rank)) {
+    return rank.toFixed(2);
+  }
+
+  return "—";
+}
+
+// ml_agreement is informational only and never affects sorting or rank.
+function mlAgreementLabel(agreement?: string): string | null {
+  switch ((agreement || "").toLowerCase()) {
+    case "corroborates":
+      return "Model corroborates";
+
+    case "diverges":
+      return "Model diverges";
+
+    case "neutral":
+      return "Model neutral";
+
+    default:
+      return null;
+  }
 }
 
 export default function RecentAlerts() {
   const [alerts, setAlerts] = useState<Alert[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [sortMode, setSortMode] = useState<AlertSortMode>("default");
+
+  // Triage queue numbers are only meaningful when the backend has
+  // explicitly returned the list in triage order.
+  const isTriageSorted = sortMode !== "default";
 
 
 
@@ -51,9 +168,20 @@ export default function RecentAlerts() {
         setLoading(true);
         setError("");
 
-        const response = await fetch(`${getBackendUrl()}/alerts`, {
+        // Default ordering is unchanged; triage ordering is only requested
+        // explicitly via the backend ?sort=triage endpoint (no client-side
+        // re-ranking — the displayed order is exactly the backend order).
+        let response = await fetch(alertsUrl(sortMode), {
           cache: "no-store",
         });
+
+        if (!response.ok && sortMode !== "default") {
+          // Triage sorting unavailable: fall back to the existing list
+          // behavior instead of crashing or showing an empty dashboard.
+          response = await fetch(alertsUrl("default"), {
+            cache: "no-store",
+          });
+        }
 
         if (!response.ok) {
           throw new Error(
@@ -89,13 +217,40 @@ export default function RecentAlerts() {
       cancelled = true;
       clearInterval(interval);
     };
-  }, []);
+  }, [sortMode]);
 
   return (
     <div className="bg-white rounded-xl shadow p-6">
-      <h2 className="text-2xl font-semibold mb-5">
-        Recent SOS Alerts
-      </h2>
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-1">
+        <h2 className="text-2xl font-semibold">
+          Recent SOS Alerts
+        </h2>
+
+        <div className="flex items-center gap-2">
+          <label
+            htmlFor="recent-alerts-sort"
+            className="text-xs text-gray-500"
+          >
+            Sort
+          </label>
+
+          <select
+            id="recent-alerts-sort"
+            value={sortMode}
+            onChange={(e) => setSortMode(e.target.value as AlertSortMode)}
+            className="text-xs border border-gray-300 rounded-lg px-2 py-1.5 bg-white text-gray-700"
+          >
+            <option value="default">Default order</option>
+            <option value="triage-desc">Triage: highest first</option>
+            <option value="triage-asc">Triage: lowest first</option>
+          </select>
+        </div>
+      </div>
+
+      <p className="text-xs text-gray-400 mb-5">
+        Assistive triage helps order the queue — it is not a confirmed
+        severity. Modelled estimates stay separate.
+      </p>
 
       {loading && (
         <p className="text-gray-500">
@@ -133,6 +288,10 @@ export default function RecentAlerts() {
                 </th>
 
                 <th className="text-left py-3">
+                  Assistive triage
+                </th>
+
+                <th className="text-left py-3">
                   Location
                 </th>
 
@@ -150,6 +309,15 @@ export default function RecentAlerts() {
               {alerts.map((alert, index) => {
                 const latitude = alert.location?.latitude;
                 const longitude = alert.location?.longitude;
+                const agreement = alert.triage
+                  ? mlAgreementLabel(alert.triage.ml_agreement)
+                  : null;
+                const hasTriageDetail = Boolean(
+                  alert.triage &&
+                    (alert.triage.explanation ||
+                      (Array.isArray(alert.triage.factors) &&
+                        alert.triage.factors.length > 0))
+                );
 
                 return (
                   <tr
@@ -170,11 +338,68 @@ export default function RecentAlerts() {
                     </td>
 
                     <td>
-                      <span className={`px-2 py-0.5 rounded text-xs font-semibold ${
-                        alert.priority <= 1 ? "bg-red-100 text-red-700" : "bg-yellow-100 text-yellow-800"
-                      }`}>
-                        P{alert.priority}
+                      <span className={`px-2 py-0.5 rounded text-xs font-semibold ${priorityStyle(alert.priority)}`}>
+                        {priorityLabel(alert.priority)}
                       </span>
+                    </td>
+
+                    <td>
+                      {alert.triage ? (
+                        <div className="text-xs">
+                          <span
+                            className={`inline-block px-1.5 py-0.5 rounded text-[10px] font-bold mr-1 ${triageBadge(alert.triage.band)}`}
+                          >
+                            {alert.triage.band || "—"}
+                          </span>
+
+                          <span className="text-gray-700 font-medium">
+                            {formatRank(alert.triage.rank)}
+                          </span>
+
+                          {isTriageSorted && (
+                            <span className="block text-[11px] text-gray-500 font-medium">
+                              Triage #{index + 1}
+                            </span>
+                          )}
+
+                          {agreement && (
+                            <span className="block text-[11px] text-gray-400">
+                              {agreement}
+                            </span>
+                          )}
+
+                          {hasTriageDetail && (
+                            <details className="mt-1 text-[11px] text-gray-500">
+                              <summary className="cursor-pointer text-blue-600">
+                                Why?
+                              </summary>
+
+                              {alert.triage.explanation && (
+                                <p className="mt-1 text-gray-600">
+                                  {alert.triage.explanation}
+                                </p>
+                              )}
+
+                              {Array.isArray(alert.triage.factors) &&
+                                alert.triage.factors.length > 0 && (
+                                  <ul className="mt-1 list-disc pl-4 space-y-0.5">
+                                    {alert.triage.factors.map(
+                                      (factor, factorIndex) => (
+                                        <li
+                                          key={`${alert.message_id}-factor-${factorIndex}`}
+                                        >
+                                          {factor}
+                                        </li>
+                                      )
+                                    )}
+                                  </ul>
+                                )}
+                            </details>
+                          )}
+                        </div>
+                      ) : (
+                        <span className="text-xs text-gray-400">—</span>
+                      )}
                     </td>
 
                     <td className="text-xs text-gray-600">
