@@ -50,8 +50,12 @@ class SOSRepository(
         disasterType: String = "SOS"
     ): Result<MeshPacket> {
 
+        // DATA HONESTY (Phase 5 Step 1): real GPS is required for
+        // location-bearing SOS. Never substitute fallback coordinates.
+        // Null means no valid device fix — fail cleanly so the UI reports
+        // failure instead of sending fabricated coordinates to POST /sos.
         val location = locationRepository.getLastLocation()
-            ?: return Result.failure(Exception("GPS location unavailable"))
+            ?: return Result.failure(Exception("Valid GPS location unavailable — enable location and retry. SOS not sent."))
 
         val contextResult = disasterContextService.fetchContext(
             location.latitude,

@@ -34,7 +34,13 @@ class MainActivity : AppCompatActivity() {
 
         WorkManagerScheduler.scheduleAll(this)
         startMeshService()
-        //startVoiceService()
+
+        // Start voice service only when enabled by the user (Settings toggle: voice_monitoring).
+        // Default is true (enabled). Users can disable in Settings to silence microphone access.
+        val prefs = getSharedPreferences("resqnet_settings", MODE_PRIVATE)
+        if (prefs.getBoolean("voice_monitoring", true)) {
+            startVoiceService()
+        }
 
         if (savedInstanceState == null) {
             supportFragmentManager.beginTransaction()
@@ -72,3 +78,4 @@ class MainActivity : AppCompatActivity() {
         }
     }
 }
+

@@ -1,7 +1,11 @@
 package com.resqnet.viewmodel
 
+import android.Manifest
 import android.app.Application
+import android.content.Context
+import android.content.pm.PackageManager
 import android.util.Log
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
@@ -10,7 +14,9 @@ import com.resqnet.ResQNetApplication
 import com.resqnet.api.ApiClient
 import com.resqnet.models.ConnectionState
 import com.resqnet.models.PacketPriority
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -269,5 +275,142 @@ class MainViewModel(
         data class Failed(
             val error: String
         ) : SosUiState()
+    }
+
+    sealed class VoiceSoSState {
+        data object Idle : VoiceSoSState()
+        data object RequestingPermission : VoiceSoSState()
+        data class PermissionDenied(val permanent: Boolean) : VoiceSoSState()
+        data object Listening : VoiceSoSState()
+        data object Candidate : VoiceSoSState()
+        data object Cooldown : VoiceSoSState()
+        data class Error(val message: String) : VoiceSoSState()
+    }
+
+    interface VoiceEventListener {
+        fun onVoiceSoSStateUpdated(state: VoiceSoSState) {}
+        fun onVoiceSoSChangeListenerOff() {}
+        fun onVoiceSoSConfirmed() {}
+    }
+
+    private val voiceEventListenerList = mutableListOf<VoiceEventListener>()
+
+    fun addVoiceEventListener(listener: VoiceEventListener) {
+        voiceEventListenerList.add(listener)
+    }
+
+    fun removeVoiceEventListener(listener: VoiceEventListener) {
+        voiceEventListenerList.remove(listener)
+    }
+
+    private val _voiceSoSState = MutableStateFlow<VoiceSoSState>(VoiceSoSState.Idle)
+    val voiceSoSState: StateFlow<VoiceSoSState> = _voiceSoSState
+
+    private val _voiceSOSStatus = MutableStateFlow("")
+    val voiceSOSStatus: StateFlow<String> = _voiceSOSStatus
+
+    private var voiceCooldownMs: Long = 0L
+    private var candidateWindowStartMs: Long = 0L
+
+    suspend fun updateVoiceSoSState(state: VoiceSoSState) {
+        _voiceSoSState.value = state
+    }
+
+    fun requestVoiceSoSEnable(context: Context) {
+        viewModelScope.launch {
+            if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+                PackageManager.PERMISSION_GRANTED
+            ) {
+                updateVoiceSoSState(VoiceSoSState.Listening)
+                voiceEventListenerList.forEach { it.onVoiceSoSStateUpdated(VoiceSoSState.Listening) }
+                return@launch
+            }
+            updateVoiceSoSState(VoiceSoSState.RequestingPermission)
+            voiceEventListenerList.forEach { it.onVoiceSoSStateUpdated(VoiceSoSState.RequestingPermission) }
+        }
+    }
+
+    fun notifyVoiceSoSPermissionGranted() {
+        viewModelScope.launch {
+            updateVoiceSoSState(VoiceSoSState.Listening)
+            voiceEventListenerList.forEach { it.onVoiceSoSStateUpdated(VoiceSoSState.Listening) }
+        }
+    }
+
+    fun notifyVoiceSoSPermissionDenied(permanent: Boolean) {
+        viewModelScope.launch {
+            updateVoiceSoSState(VoiceSoSState.PermissionDenied(permanent))
+            voiceEventListenerList.forEach { it.onVoiceSoSStateUpdated(VoiceSoSState.PermissionDenied(permanent)) }
+        }
+    }
+
+    fun setVoiceSoSUnavailable(errorMessage: String) {
+        viewModelScope.launch {
+            updateVoiceSoSState(VoiceSoSState.Error(errorMessage))
+            voiceEventListenerList.forEach { it.onVoiceSoSStateUpdated(VoiceSoSState.Error(errorMessage)) }
+        }
+    }
+
+    fun stopVoiceSoS() {
+        viewModelScope.launch {
+            voiceEventListenerList.forEach { it.onVoiceSoSChangeListenerOff() }
+            updateVoiceSoSState(VoiceSoSState.Idle)
+        }
+    }
+
+    fun voiceRecognitionCandidate(phrase: String) {
+        viewModelScope.launch {
+            if (System.currentTimeMillis() - voiceCooldownMs < COOLDOWN_MS) {
+                updateVoiceSoSStatus("Voice SOS cooldown active.")
+                return@launch
+            }
+            val normalized = normalizePhrase(phrase)
+            if (!VALID_PHRASES.any { normalized.contains(it, ignoreCase = true) }) {
+                return@launch
+            }
+            val now = System.currentTimeMillis()
+            if (now - candidateWindowStartMs <= CONFIRMATION_WINDOW_MS) {
+                voiceEventListenerList.forEach { it.onVoiceSoSConfirmed() }
+                updateVoiceSoSStatus("Voice SOS confirmed. Sending SOS...")
+            } else {
+                candidateWindowStartMs = now
+                updateVoiceSoSStatus("HELP candidate heard. Waiting for confirmation...")
+                updateVoiceSoSState(VoiceSoSState.Candidate)
+            }
+        }
+    }
+
+    fun resetVoiceSoSConfirmation() {
+        viewModelScope.launch {
+            updateVoiceSoSState(VoiceSoSState.Listening)
+        }
+    }
+
+    fun enterVoiceSoSCooldown() {
+        viewModelScope.launch {
+            voiceCooldownMs = System.currentTimeMillis()
+            updateVoiceSoSState(VoiceSoSState.Cooldown)
+            voiceEventListenerList.forEach { it.onVoiceSoSStateUpdated(VoiceSoSState.Cooldown) }
+        }
+    }
+
+    private fun normalizePhrase(phrase: String): String {
+        return phrase.trim().replace("\\s+".toRegex(), " ")
+    }
+
+    suspend fun getVoiceSoSStatus(): String = _voiceSOSStatus.value
+
+    fun setVoiceSoSStatus(message: String) {
+        _voiceSOSStatus.value = message
+    }
+
+    private fun updateVoiceSoSStatus(message: String) {
+        _voiceSOSStatus.value = message
+    }
+
+    companion object {
+        private const val COOLDOWN_MS = 10_000L
+        private const val CONFIRMATION_WINDOW_MS = 5_000L
+        private val VALID_PHRASES = listOf("help", "help me", "save me", "emergency", "sos")
     }
 }

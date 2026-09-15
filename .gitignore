@@ -1,6 +1,6 @@
 # Raw external datasets (Kaggle datasets: EM-DAT, DisasterScope, etc.)
-data/
-data/raw/
+/data/
+/data/raw/
 *.csv
 
 # Python

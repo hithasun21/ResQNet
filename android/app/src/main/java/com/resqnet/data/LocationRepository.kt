@@ -75,15 +75,19 @@ class LocationRepository(context: Context) {
                     _isGpsAcquired.value = true
                     LocationUpdate(current.latitude, current.longitude, current.accuracy, current.time)
                 } else {
-                    // Safe fallback coordinate (Bengaluru disaster center matching existing records)
+                    // DATA HONESTY (Phase 5 Step 1): no valid device fix.
+                    // Do NOT substitute fallback coordinates — return null so the
+                    // SOS flow fails cleanly instead of sending fabricated location.
                     _isGpsAcquired.value = isGpsEnabled()
-                    LocationUpdate(12.9716, 77.5946, 10f, System.currentTimeMillis())
+                    null
                 }
             }
         } catch (_: Exception) {
-            // Return fallback coordinate so emergency SOS creation does not abort
+            // DATA HONESTY (Phase 5 Step 1): exception while acquiring fix.
+            // Never return fabricated coordinates; caller must treat null as
+            // "valid GPS unavailable" and must not report SOS as sent.
             _isGpsAcquired.value = isGpsEnabled()
-            LocationUpdate(12.9716, 77.5946, 10f, System.currentTimeMillis())
+            null
         }
     }
 }

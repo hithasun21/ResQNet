@@ -80,16 +80,46 @@ class EmergencySOSFragment : Fragment() {
 
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
-                viewModel.connectionState.collect { state ->
-                    binding.tvMeshCount.text = "Mesh Nodes: ${state.meshPeerCount}"
-                    binding.tvGpsStatus.text = if (state.gpsEnabled) "GPS: Active" else "GPS: Acquiring..."
-                    binding.tvOfflineMode.isVisible = !state.hasInternet
-                    binding.tvConnectionMode.text = when (state.transmissionMode) {
-                        com.resqnet.models.TransmissionMode.MESH_ONLY -> "Mode: Offline Mesh"
-                        com.resqnet.models.TransmissionMode.INTERNET_GATEWAY -> "Mode: Internet Gateway"
-                        com.resqnet.models.TransmissionMode.HYBRID -> "Mode: Hybrid"
+                launch {
+                    viewModel.connectionState.collect { state ->
+                        binding.tvMeshCount.text = "Mesh Nodes: ${state.meshPeerCount}"
+                        binding.tvGpsStatus.text = if (state.gpsEnabled) "GPS: Active" else "GPS: Acquiring..."
+                        binding.tvOfflineMode.isVisible = !state.hasInternet
+                        binding.tvConnectionMode.text = when (state.transmissionMode) {
+                            com.resqnet.models.TransmissionMode.MESH_ONLY -> "Mode: Offline Mesh"
+                            com.resqnet.models.TransmissionMode.INTERNET_GATEWAY -> "Mode: Internet Gateway"
+                            com.resqnet.models.TransmissionMode.HYBRID -> "Mode: Hybrid"
+                        }
+                        binding.tvPendingPackets.text = "Pending: ${state.pendingPacketCount}"
                     }
-                    binding.tvPendingPackets.text = "Pending: ${state.pendingPacketCount}"
+                }
+
+                launch {
+                    val prefs = requireContext().getSharedPreferences("resqnet_settings", android.content.Context.MODE_PRIVATE)
+                    val voiceEnabled = prefs.getBoolean("voice_monitoring", true)
+                    if (!voiceEnabled) {
+                        binding.tvVoiceStatus.text = "🎤 Voice monitoring disabled in Settings"
+                    } else {
+                        viewModel.voiceSoSState.collect { state ->
+                            binding.tvVoiceStatus.text = when (state) {
+                                is MainViewModel.VoiceSoSState.Idle -> "🎤 Voice monitoring active"
+                                is MainViewModel.VoiceSoSState.Listening -> "🎤 Voice monitoring active"
+                                is MainViewModel.VoiceSoSState.Candidate -> "⚠️ Emergency phrase heard — say again to confirm"
+                                is MainViewModel.VoiceSoSState.Cooldown -> "⏳ Voice SOS cooldown active"
+                                is MainViewModel.VoiceSoSState.RequestingPermission -> "🎤 Mic permission needed"
+                                is MainViewModel.VoiceSoSState.PermissionDenied -> "🎤 Mic permission denied"
+                                is MainViewModel.VoiceSoSState.Error -> "🎤 Voice SOS: ${state.message}"
+                            }
+                        }
+                    }
+                }
+
+                launch {
+                    viewModel.voiceSOSStatus.collect { status ->
+                        if (status.isNotBlank()) {
+                            binding.tvVoiceStatus.text = status
+                        }
+                    }
                 }
             }
         }
