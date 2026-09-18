@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, Float, Boolean
+from sqlalchemy import Column, Integer, String, Float, Boolean, text
 from database.db import Base
 
 
@@ -40,6 +40,10 @@ class PacketMetrics(Base):
     ttl = Column(Integer)
 
     delivery_time = Column(Float)
+
+    # True when this row was written by the /route-message simulation path.
+    # Production rows uploaded via /uploadAnalytics always leave this False.
+    is_simulated = Column(Boolean, nullable=False, server_default=text("0"))
 
 
 class SOSContext(Base):

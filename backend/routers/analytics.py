@@ -91,18 +91,23 @@ def packet_analytics():
     try:
         # PacketMetrics also retains non-final lifecycle events such as
         # CREATED and RELAYED.  Delivery ratios must use only final outcomes.
+        # Rows written by the /route-message simulation path are excluded via
+        # the is_simulated flag so they never appear in production analytics.
         outcome_statuses = ("SUCCESS", "DROPPED")
 
         total_packets = db.query(PacketMetrics).filter(
-            PacketMetrics.status.in_(outcome_statuses)
+            PacketMetrics.status.in_(outcome_statuses),
+            PacketMetrics.is_simulated == False,  # noqa: E712
         ).count()
 
         delivered_packets = db.query(PacketMetrics).filter(
-            PacketMetrics.status == "SUCCESS"
+            PacketMetrics.status == "SUCCESS",
+            PacketMetrics.is_simulated == False,  # noqa: E712
         ).count()
 
         dropped_packets = db.query(PacketMetrics).filter(
-            PacketMetrics.status == "DROPPED"
+            PacketMetrics.status == "DROPPED",
+            PacketMetrics.is_simulated == False,  # noqa: E712
         ).count()
 
         delivery_ratio = 0

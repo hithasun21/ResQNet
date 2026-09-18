@@ -13,6 +13,7 @@ import {
 import MainLayout from "@/components/layout/MainLayout";
 import MeshStatus from "@/components/dashboard/MeshStatus";
 import GatewayStatus from "@/components/dashboard/GatewayStatus";
+import AndroidAppAnalytics from "@/components/dashboard/AndroidAppAnalytics";
 import { getBackendUrl } from "@/lib/api";
 
 interface DashboardStats {
@@ -246,6 +247,11 @@ export default function AdminPage() {
               </p>
             </Link>
 
+          </div>
+
+          {/* Android App's Analytics - Distinct card inside the Administration section */}
+          <div className="mt-6">
+            <AndroidAppAnalytics />
           </div>
         </div>
 

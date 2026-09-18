@@ -32,7 +32,10 @@ interface Alert {
 }
 
 function formatTimestamp(ts: number): { time: string; date: string } {
-  const d = new Date(ts * 1000);
+  // Backend /alerts returns Android epoch milliseconds (stored verbatim
+  // from the device). Tolerate seconds-based legacy values defensively.
+  const tsMs = ts > 1e11 ? ts : ts * 1000;
+  const d = new Date(tsMs);
   const time = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   const date = d.toLocaleDateString([], {
     day: "2-digit",
@@ -48,9 +51,12 @@ function getSeverity(context?: RescueContext, priority?: number): string {
     if (context.risk_level === "HIGH") return "High";
     return "Medium";
   }
-  if (priority !== undefined && priority <= 1) return "Critical";
-  if (priority === 2) return "High";
-  return "Medium";
+  // Phase 4 Step 1 corrected sender-priority semantics:
+  // LOW = 1 < MEDIUM = 2 < HIGH = 3. Sender priority is an input
+  // assertion, never a substitute for derived operational risk.
+  if (priority !== undefined && priority >= 3) return "High";
+  if (priority === 2) return "Medium";
+  return "Low";
 }
 
 export default function AlertTable() {

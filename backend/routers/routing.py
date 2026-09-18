@@ -28,7 +28,8 @@ def route_message(message: str, db: Session = Depends(get_db)):
             status=hop["status"],
             hop_count=i + 1,
             ttl=hop["ttl_remaining"],
-            delivery_time=hop["delay"]
+            delivery_time=hop["delay"],
+            is_simulated=True,  # <-- isolates this row from production analytics
         )
 
         db.add(packet)

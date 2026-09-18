@@ -15,6 +15,7 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.resqnet.R
 import com.resqnet.ResQNetApplication
+import com.resqnet.api.ApiClient
 import com.resqnet.data.AiVoiceAnalyzerStub
 import com.resqnet.database.entities.VoiceTriggerEventEntity
 import com.resqnet.ui.main.MainActivity
@@ -61,6 +62,7 @@ class VoiceMonitoringService : Service() {
     override fun onCreate() {
         super.onCreate()
         app = ResQNetApplication.get(application)
+        Log.i(TAG, "Voice monitoring service started (foreground microphone service)")
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -79,6 +81,7 @@ class VoiceMonitoringService : Service() {
     }
 
     override fun onDestroy() {
+        Log.i(TAG, "Voice monitoring service stopped")
         speechRecognizer?.destroy()
         speechRecognizer = null
         scope.cancel()
@@ -141,14 +144,14 @@ class VoiceMonitoringService : Service() {
                 }
 
                 override fun onError(error: Int) {
-                    Log.d(TAG, "SpeechRecognizer error code: $error — restarting")
+                    Log.d(TAG, "SpeechRecognizer error code: $error — restarting listening")
                     restartListening()
                 }
 
                 override fun onResults(results: Bundle?) {
                     val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                    Log.d(TAG, "Speech recognition result received (hypotheses count: ${matches?.size ?: 0})")
                     val text = matches?.firstOrNull() ?: return
-                    Log.d(TAG, "SpeechRecognizer result: \"$text\"")
                     scope.launch { processTranscript(text) }
                     restartListening()
                 }
@@ -210,11 +213,10 @@ class VoiceMonitoringService : Service() {
         val analysis = analysisResult.getOrNull() ?: return
 
         if (!analysis.isEmergency) {
-            Log.d(TAG, "Transcript \"$text\" — no emergency phrase detected")
             return
         }
 
-        Log.d(TAG, "Emergency phrase detected: \"${analysis.detectedPhrase}\" (heuristic confidence: ${analysis.confidence})")
+        Log.i(TAG, "Candidate detected: \"${analysis.detectedPhrase}\" (heuristic_confidence=${analysis.confidence})")
 
         // Step 2: log the detection to Room DB regardless of whether SOS is confirmed
         try {
@@ -232,7 +234,7 @@ class VoiceMonitoringService : Service() {
         // Step 3: cooldown check — suppress repeated triggers within COOLDOWN_MS
         val now = System.currentTimeMillis()
         if (now - voiceCooldownMs < COOLDOWN_MS) {
-            Log.d(TAG, "Voice SOS suppressed — still in cooldown (${COOLDOWN_MS / 1000}s)")
+            Log.i(TAG, "Cooldown active: trigger suppressed (remaining: ${COOLDOWN_MS - (now - voiceCooldownMs)}ms)")
             updateNotification("Voice SOS cooldown active")
             return
         }
@@ -243,18 +245,19 @@ class VoiceMonitoringService : Service() {
         if (now - candidateWindowStartMs > CONFIRMATION_WINDOW_MS) {
             // No active window yet — open one and wait for confirmation
             candidateWindowStartMs = now
-            Log.d(TAG, "Voice SOS candidate opened — awaiting confirmation within ${CONFIRMATION_WINDOW_MS / 1000}s")
+            Log.i(TAG, "Confirmation started: candidate window opened for ${CONFIRMATION_WINDOW_MS}ms")
             updateNotification("Emergency phrase heard — say it again to confirm SOS")
             return
         }
 
         // Within confirmation window — this is the confirming detection
-        Log.d(TAG, "Voice SOS CONFIRMED — dispatching SOS")
+        Log.i(TAG, "Confirmation succeeded: secondary phrase verified within window")
         updateNotification("Voice SOS confirmed — sending emergency alert")
 
         // Step 5: enter cooldown to prevent duplicate SOS storms
         voiceCooldownMs = now
         candidateWindowStartMs = 0L
+        Log.i(TAG, "Cooldown started: duration=${COOLDOWN_MS}ms")
 
         // Step 6: dispatch through the existing SOS pipeline
         // Internet-first → Mesh → DTN (mirrors MainViewModel.triggerManualSOS)
@@ -273,6 +276,7 @@ class VoiceMonitoringService : Service() {
      */
     private fun dispatchVoiceSOS(detectedPhrase: String) {
         scope.launch {
+            Log.i(TAG, "SOS dispatch attempted (voice_detected=true)")
             val result = app.sosRepository.triggerSOS(
                 voiceDetected = true,
                 silentMode = true,   // Background service — no UI confirmation dialog
@@ -281,7 +285,8 @@ class VoiceMonitoringService : Service() {
 
             result.fold(
                 onSuccess = { packet ->
-                    Log.d(TAG, "Voice SOS packet created: ${packet.messageId}")
+                    Log.i(TAG, "GPS available: lat=${packet.latitude}, lon=${packet.longitude}, accuracy=${packet.accuracyMeters}m")
+                    Log.i(TAG, "SOS dispatch result: SUCCESS (message_id=${packet.messageId})")
 
                     // Update the log entry with the triggered SOS message ID
                     try {
@@ -294,8 +299,9 @@ class VoiceMonitoringService : Service() {
                     if (app.connectivityMonitor.hasInternet.value) {
                         val cloudSent = app.sosRepository.syncToCloud(packet)
                         if (cloudSent) {
-                            Log.d(TAG, "Voice SOS sent to cloud successfully")
+                            Log.i(TAG, "Transport selected: INTERNET (message_id=${packet.messageId})")
                             updateNotification("Voice SOS sent — rescue alerted")
+                            checkCloudAck(packet.messageId)
                             return@fold
                         }
                     }
@@ -309,17 +315,19 @@ class VoiceMonitoringService : Service() {
                     }
 
                     if (meshSent) {
-                        Log.d(TAG, "Voice SOS transmitted through Wi-Fi Direct mesh")
+                        Log.i(TAG, "Transport selected: MESH (message_id=${packet.messageId})")
                         updateNotification("Voice SOS relayed via mesh network")
                     } else {
                         // DTN queue — packet already persisted by triggerSOS(); will retry
-                        Log.d(TAG, "Voice SOS queued in DTN — will retry when route available")
+                        Log.i(TAG, "Transport selected: DTN_QUEUE (message_id=${packet.messageId})")
                         updateNotification("Voice SOS queued — will retry automatically")
                     }
                 },
                 onFailure = { error ->
                     // GPS unavailable or repository failure — fail cleanly, no fake coordinates
-                    Log.e(TAG, "Voice SOS failed: ${error.message}")
+                    Log.w(TAG, "GPS unavailable or dispatch error: ${error.message}")
+                    Log.w(TAG, "SOS dispatch result: FAILED (${error.message})")
+                    Log.i(TAG, "Confirmation failed: SOS dispatch aborted, resetting candidate window")
                     updateNotification("Voice SOS failed: ${error.message?.take(60)}")
                     // Reset confirmation window so a second attempt can be made
                     candidateWindowStartMs = 0L
@@ -329,10 +337,25 @@ class VoiceMonitoringService : Service() {
         }
     }
 
+    private fun checkCloudAck(messageId: String) {
+        scope.launch {
+            try {
+                val ackResponse = ApiClient.apiService.getAcknowledgement(messageId)
+                if (ackResponse.isSuccessful && ackResponse.body()?.acknowledged == true) {
+                    val ack = ackResponse.body()
+                    Log.i(TAG, "Acknowledgement received: rescue_unit=${ack?.rescueUnitId ?: "Assigned"}, eta=${ack?.etaMinutes ?: 0}min (message_id=$messageId)")
+                    updateNotification("Voice SOS acknowledged by ${ack?.rescueUnitId ?: "Rescue"}")
+                }
+            } catch (e: Exception) {
+                Log.d(TAG, "Acknowledgement check pending: ${e.message}")
+            }
+        }
+    }
+
     companion object {
         const val CHANNEL_ID = "resqnet_voice"
         const val NOTIFICATION_ID = 1002
-        private const val TAG = "ResQNetVoice"
+        private const val TAG = "ResQNet-VoiceSOS"
 
         // Mirrors MainViewModel.companion — keep in sync if changed
         private const val COOLDOWN_MS = 10_000L
@@ -344,5 +367,3 @@ class VoiceMonitoringService : Service() {
         )
     }
 }
-
-

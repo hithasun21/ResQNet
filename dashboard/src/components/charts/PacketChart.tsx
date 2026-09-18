@@ -128,7 +128,9 @@ export default function PacketChart() {
           </p>
 
           <p className="text-2xl font-bold text-green-600">
-            {(analytics.packet_delivery_ratio * 100).toFixed(2)}%
+            {analytics.total_packets > 0
+              ? (analytics.packet_delivery_ratio * 100).toFixed(2) + "%"
+              : "No traffic"}
           </p>
         </div>
 
@@ -138,7 +140,9 @@ export default function PacketChart() {
           </p>
 
           <p className="text-2xl font-bold text-red-600">
-            {(analytics.packet_drop_ratio * 100).toFixed(2)}%
+            {analytics.total_packets > 0
+              ? (analytics.packet_drop_ratio * 100).toFixed(2) + "%"
+              : "No traffic"}
           </p>
         </div>
 

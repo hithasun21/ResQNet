@@ -435,7 +435,7 @@ export default function RecentAlerts() {
                           )}
                         </div>
                       ) : (
-                        <span className="text-xs text-gray-400">Analyzing...</span>
+                        <span className="text-xs text-gray-400">Not available</span>
                       )}
                     </td>
 

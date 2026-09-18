@@ -13,8 +13,6 @@ import com.resqnet.databinding.ActivityMainBinding
 import com.resqnet.services.MeshCommunicationService
 import com.resqnet.services.VoiceMonitoringService
 import com.resqnet.ui.emergency.EmergencySOSFragment
-import com.resqnet.ui.history.HistoryFragment
-import com.resqnet.ui.logs.PacketLogsFragment
 import com.resqnet.ui.mesh.MeshMonitorFragment
 import com.resqnet.ui.settings.SettingsFragment
 import com.resqnet.workers.WorkManagerScheduler
@@ -38,8 +36,12 @@ class MainActivity : AppCompatActivity() {
         // Start voice service only when enabled by the user (Settings toggle: voice_monitoring).
         // Default is true (enabled). Users can disable in Settings to silence microphone access.
         val prefs = getSharedPreferences("resqnet_settings", MODE_PRIVATE)
-        if (prefs.getBoolean("voice_monitoring", true)) {
+        val voiceEnabled = prefs.getBoolean("voice_monitoring", true)
+        if (voiceEnabled) {
+            android.util.Log.i("ResQNet-VoiceSOS", "Voice monitoring enabled in settings — starting VoiceMonitoringService")
             startVoiceService()
+        } else {
+            android.util.Log.i("ResQNet-VoiceSOS", "Voice monitoring disabled in settings — VoiceMonitoringService not started")
         }
 
         if (savedInstanceState == null) {
@@ -52,8 +54,6 @@ class MainActivity : AppCompatActivity() {
             val fragment = when (item.itemId) {
                 R.id.nav_sos -> EmergencySOSFragment()
                 R.id.nav_mesh -> MeshMonitorFragment()
-                R.id.nav_logs -> PacketLogsFragment()
-                R.id.nav_history -> HistoryFragment()
                 R.id.nav_settings -> SettingsFragment()
                 else -> EmergencySOSFragment()
             }

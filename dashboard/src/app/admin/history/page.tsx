@@ -39,14 +39,16 @@ export default function HistoryPage() {
         const data: (Alert & { voice_detected: boolean })[] = await response.json();
 
         const total = data.length;
+
+        // Phase 4 Step 1 corrected sender-priority semantics (LOW=1 <
+        // MEDIUM=2 < HIGH=3): sender HIGH (3) counts toward "High Priority";
+        // LOW/MEDIUM never inflate Critical/High counts.
         const critical = data.filter(
-          (a) =>
-            a.context?.risk_level === "CRITICAL" || a.priority <= 1
+          (a) => a.context?.risk_level === "CRITICAL"
         ).length;
         const high = data.filter(
           (a) =>
-            a.context?.risk_level === "HIGH" ||
-            (a.priority === 2 && a.context?.risk_level !== "CRITICAL")
+            a.context?.risk_level === "HIGH" || a.priority >= 3
         ).length;
         const voice = data.filter((a) => a.voice_detected).length;
 
