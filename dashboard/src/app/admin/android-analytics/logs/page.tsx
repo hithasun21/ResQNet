@@ -64,7 +64,7 @@ export default function PacketLogsViewPage() {
 
   useEffect(() => {
     fetchPackets();
-    const iv = setInterval(fetchPackets, 20000);
+    const iv = setInterval(fetchPackets, 5000);
     return () => clearInterval(iv);
   }, [fetchPackets]);
 

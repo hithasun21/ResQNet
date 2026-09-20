@@ -21,7 +21,7 @@ class ConnectivityMonitor(context: Context) {
 
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
-            _hasInternet.value = true
+            _hasInternet.value = checkCurrentConnectivity()
         }
 
         override fun onLost(network: Network) {

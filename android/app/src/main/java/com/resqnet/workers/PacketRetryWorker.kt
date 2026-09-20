@@ -19,12 +19,12 @@ class PacketRetryWorker(
 
         // Cloud sync for gateway nodes
         if (app.connectivityMonitor.hasInternet.value) {
-            app.analyticsRepository.uploadUnsyncedAnalytics()
             val pending = app.database.sosPacketDao().getByStatus("PENDING")
             pending.forEach { entity ->
                 val packet = com.resqnet.data.mappers.EntityMappers.entityToMeshPacket(entity)
                 app.sosRepository.syncToCloud(packet)
             }
+            app.analyticsRepository.uploadUnsyncedAnalytics()
         }
 
         return if (sent >= 0) Result.success() else Result.retry()

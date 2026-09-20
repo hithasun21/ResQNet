@@ -165,6 +165,11 @@ class SOSRepository(
                     packet.hopCount
                 )
 
+                try {
+                    AnalyticsRepository(context, database).uploadUnsyncedAnalytics()
+                } catch (_: Exception) {
+                }
+
                 true
 
             } else {
@@ -175,6 +180,11 @@ class SOSRepository(
                     "Cloud sync failed: ${response.code()}",
                     packet.hopCount
                 )
+
+                try {
+                    AnalyticsRepository(context, database).uploadUnsyncedAnalytics()
+                } catch (_: Exception) {
+                }
 
                 false
             }

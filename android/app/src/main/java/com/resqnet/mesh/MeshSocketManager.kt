@@ -8,6 +8,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import android.util.Log
+import kotlinx.coroutines.delay
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
@@ -37,6 +39,8 @@ class MeshSocketManager(
         private const val SOCKET_PORT = 8988
     }
 
+    var onPeerConnected: ((String) -> Unit)? = null
+
     private val moshi: Moshi =
         ApiClient.moshiInstance
 
@@ -64,7 +68,7 @@ class MeshSocketManager(
      */
     fun startServer() {
 
-        if (serverJob?.isActive == true) {
+        if (serverJob?.isActive == true && serverSocket != null && !serverSocket!!.isClosed) {
             return
         }
 
@@ -72,9 +76,13 @@ class MeshSocketManager(
             scope.launch {
 
                 try {
-
-                    serverSocket =
-                        ServerSocket(SOCKET_PORT)
+                    if (serverSocket == null || serverSocket!!.isClosed) {
+                        serverSocket = ServerSocket().apply {
+                            reuseAddress = true
+                            bind(java.net.InetSocketAddress(SOCKET_PORT))
+                        }
+                    }
+                    Log.i("ResQNet-MeshSOS", "TCP ServerSocket listening on port $SOCKET_PORT")
 
                     while (isActive) {
 
@@ -82,11 +90,13 @@ class MeshSocketManager(
                             serverSocket?.accept()
                                 ?: break
 
+                        val remoteHost = socket.inetAddress.hostAddress ?: "unknown"
+                        Log.i("ResQNet-MeshSOS", "Accepted incoming peer socket from $remoteHost")
                         handleIncomingConnection(socket)
                     }
 
-                } catch (_: Exception) {
-                    // Server stops when the application is shutting down.
+                } catch (e: Exception) {
+                    Log.d("ResQNet-MeshSOS", "ServerSocket closed: ${e.message}")
                 }
             }
     }
@@ -124,13 +134,16 @@ class MeshSocketManager(
                     ?: "unknown"
 
             peers[peerHost] = socket
+            Log.i("ResQNet-MeshSOS", "handleIncomingConnection: peer $peerHost registered. Total peers: ${peers.size}")
+            onPeerConnected?.invoke(peerHost)
 
             try {
 
                 val reader =
                     BufferedReader(
                         InputStreamReader(
-                            socket.getInputStream()
+                            socket.getInputStream(),
+                            Charsets.UTF_8
                         )
                     )
 
@@ -147,11 +160,16 @@ class MeshSocketManager(
                     val packet =
                         try {
                             packetAdapter.fromJson(line)
-                        } catch (_: Exception) {
+                        } catch (e: Exception) {
+                            Log.e("ResQNet-MeshSOS", "Failed to deserialize packet from $peerHost: ${e.message}")
                             null
                         }
 
                     if (packet != null) {
+                        Log.i(
+                            "ResQNet-MeshSOS",
+                            "Packet received from $peerHost: id=${packet.messageId}, type=${packet.packetType}, hop=${packet.hopCount}, origin=${packet.originDeviceId}"
+                        )
 
                         onPacketReceived(
                             packet,
@@ -160,8 +178,8 @@ class MeshSocketManager(
                     }
                 }
 
-            } catch (_: Exception) {
-
+            } catch (e: Exception) {
+                Log.d("ResQNet-MeshSOS", "Connection closed for $peerHost: ${e.message}")
             } finally {
 
                 peers.remove(peerHost)
@@ -183,47 +201,61 @@ class MeshSocketManager(
         peerId: String,
         host: String
     ) {
+        connectToHost(host)
+    }
 
-        if (host.isBlank()) {
+    fun connectToHost(host: String) {
+        if (host.isBlank() || host == "127.0.0.1" || host == "localhost") {
             return
         }
 
         scope.launch {
 
-            try {
+            val existing =
+                peers[host]
 
-                val existing =
-                    peers[host]
+            if (
+                existing != null &&
+                existing.isConnected &&
+                !existing.isClosed
+            ) {
+                Log.d("ResQNet-MeshSOS", "connectToHost: already connected to $host")
+                return@launch
+            }
 
-                if (
-                    existing != null &&
-                    existing.isConnected &&
-                    !existing.isClosed
-                ) {
-                    return@launch
+            // Retry loop with backoff: handles DHCP assignment lag on Wi-Fi Direct
+            for (attempt in 1..5) {
+                if (!isActive) break
+
+                try {
+                    Log.d("ResQNet-MeshSOS", "Connecting to Group Owner $host:$SOCKET_PORT (attempt $attempt/5)...")
+                    val socket = Socket()
+                    socket.tcpNoDelay = true
+                    socket.connect(
+                        java.net.InetSocketAddress(
+                            host,
+                            SOCKET_PORT
+                        ),
+                        3000
+                    )
+
+                    peers[host] = socket
+                    Log.i("ResQNet-MeshSOS", "Successfully connected to Group Owner $host:$SOCKET_PORT")
+                    onPeerConnected?.invoke(host)
+
+                    listenToPeer(
+                        socket,
+                        host
+                    )
+                    break
+
+                } catch (e: Exception) {
+                    Log.w("ResQNet-MeshSOS", "connectToHost attempt $attempt failed to $host: ${e.message}")
+                    peers.remove(host)
+                    if (attempt < 5) {
+                        delay(1000)
+                    }
                 }
-
-                val socket =
-                    Socket()
-
-                socket.connect(
-                    java.net.InetSocketAddress(
-                        host,
-                        SOCKET_PORT
-                    ),
-                    5000
-                )
-
-                peers[host] = socket
-
-                listenToPeer(
-                    socket,
-                    host
-                )
-
-            } catch (_: Exception) {
-
-                peers.remove(host)
             }
         }
     }
@@ -243,7 +275,8 @@ class MeshSocketManager(
                 val reader =
                     BufferedReader(
                         InputStreamReader(
-                            socket.getInputStream()
+                            socket.getInputStream(),
+                            Charsets.UTF_8
                         )
                     )
 
@@ -260,11 +293,16 @@ class MeshSocketManager(
                     val packet =
                         try {
                             packetAdapter.fromJson(line)
-                        } catch (_: Exception) {
+                        } catch (e: Exception) {
+                            Log.e("ResQNet-MeshSOS", "Failed to deserialize packet from $peerHost: ${e.message}")
                             null
                         }
 
                     if (packet != null) {
+                        Log.i(
+                            "ResQNet-MeshSOS",
+                            "Packet received from $peerHost: id=${packet.messageId}, type=${packet.packetType}, hop=${packet.hopCount}, origin=${packet.originDeviceId}"
+                        )
 
                         onPacketReceived(
                             packet,
@@ -273,8 +311,8 @@ class MeshSocketManager(
                     }
                 }
 
-            } catch (_: Exception) {
-
+            } catch (e: Exception) {
+                Log.d("ResQNet-MeshSOS", "listenToPeer closed for $peerHost: ${e.message}")
             } finally {
 
                 peers.remove(peerHost)
@@ -297,7 +335,11 @@ class MeshSocketManager(
         packet: MeshPacket
     ): Boolean {
 
-        if (peers.isEmpty()) {
+        // Filter out loopback addresses if any
+        val validPeers = peers.filter { (host, _) -> host != "127.0.0.1" && host != "localhost" }
+
+        if (validPeers.isEmpty()) {
+            Log.d("ResQNet-MeshSOS", "broadcastPacket: no connected remote peers (total peers in map: ${peers.size})")
             return false
         }
 
@@ -309,7 +351,7 @@ class MeshSocketManager(
         val disconnectedPeers =
             mutableListOf<String>()
 
-        for ((host, socket) in peers) {
+        for ((host, socket) in validPeers) {
 
             try {
 
@@ -324,7 +366,8 @@ class MeshSocketManager(
                 val writer =
                     PrintWriter(
                         OutputStreamWriter(
-                            socket.getOutputStream()
+                            socket.getOutputStream(),
+                            Charsets.UTF_8
                         ),
                         true
                     )
@@ -332,10 +375,15 @@ class MeshSocketManager(
                 writer.println(json)
                 writer.flush()
 
+                Log.i(
+                    "ResQNet-MeshSOS",
+                    "broadcastPacket SUCCESS to $host: id=${packet.messageId}, hop=${packet.hopCount}, ttl=${packet.ttl}, route=${packet.routePath}"
+                )
+
                 sentSuccessfully = true
 
-            } catch (_: Exception) {
-
+            } catch (e: Exception) {
+                Log.w("ResQNet-MeshSOS", "broadcastPacket FAILED to $host: ${e.message}")
                 disconnectedPeers.add(host)
             }
         }

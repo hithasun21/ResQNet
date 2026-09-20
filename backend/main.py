@@ -158,6 +158,47 @@ def receive_sos(data: SOSRequest):
     db = SessionLocal()
 
     try:
+        existing = (
+            db.query(SOSData)
+            .filter(SOSData.message_id == data.message_id)
+            .first()
+        )
+        if existing is not None:
+            ctx = (
+                db.query(SOSContext)
+                .filter(SOSContext.message_id == data.message_id)
+                .first()
+            )
+            context_data = {
+                "risk_level": ctx.risk_level,
+                "risk_score": ctx.risk_score,
+                "scoring_factors": json.loads(ctx.factors_json) if ctx.factors_json else [],
+                "nearest_rescue_team": {
+                    "name": ctx.nearest_rescue_team,
+                    "distance_km": ctx.rescue_distance_km,
+                    "eta_minutes": ctx.rescue_eta_minutes,
+                },
+                "nearest_safe_zone": {
+                    "name": ctx.nearest_safe_zone,
+                    "distance_km": ctx.safe_zone_distance_km,
+                },
+                "recommended_action": ctx.recommended_action,
+            } if ctx else context_analyzer.analyze_sos_context(
+                latitude=existing.latitude,
+                longitude=existing.longitude,
+                disaster_type=existing.disaster_type,
+                priority=existing.priority,
+                voice_detected=existing.voice_detected,
+                hop_count=existing.hop_count,
+            )
+
+            return {
+                "success": True,
+                "message": "SOS already stored",
+                "ack_id": None,
+                "message_id": data.message_id,
+                "context": context_data,
+            }
 
         sos_entry = SOSData(
             message_id=data.message_id,
@@ -565,7 +606,11 @@ def get_dashboard():
 
         from sqlalchemy import func
 
-        total_packets = db.query(PacketMetrics).count()
+        total_packets = (
+            db.query(PacketMetrics)
+            .filter(PacketMetrics.is_simulated == False)
+            .count()
+        )
 
         _DELIVERED = ("SUCCESS", "DELIVERED", "SENT")
         _DROPPED = ("DROPPED",)
@@ -573,7 +618,8 @@ def get_dashboard():
         delivered_packets = (
             db.query(PacketMetrics)
             .filter(
-                func.upper(PacketMetrics.status).in_(_DELIVERED)
+                PacketMetrics.is_simulated == False,
+                func.upper(PacketMetrics.status).in_(_DELIVERED),
             )
             .count()
         )
@@ -581,7 +627,8 @@ def get_dashboard():
         dropped_packets = (
             db.query(PacketMetrics)
             .filter(
-                func.upper(PacketMetrics.status).in_(_DROPPED)
+                PacketMetrics.is_simulated == False,
+                func.upper(PacketMetrics.status).in_(_DROPPED),
             )
             .count()
         )

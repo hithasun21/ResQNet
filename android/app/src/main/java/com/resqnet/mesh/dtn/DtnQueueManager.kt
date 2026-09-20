@@ -176,4 +176,8 @@ class DtnQueueManager(
 
         return sent
     }
+
+    suspend fun markDelivered(messageId: String) {
+        pendingQueueDao.markDelivered(messageId)
+    }
 }

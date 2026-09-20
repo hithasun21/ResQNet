@@ -45,9 +45,14 @@ class MainActivity : AppCompatActivity() {
         }
 
         if (savedInstanceState == null) {
-            supportFragmentManager.beginTransaction()
-                .replace(R.id.fragmentContainer, EmergencySOSFragment())
-                .commit()
+            val navigateTo = intent?.getStringExtra("extra_navigate_to")
+            if (navigateTo == "mesh") {
+                binding.bottomNav.selectedItemId = R.id.nav_mesh
+            } else {
+                supportFragmentManager.beginTransaction()
+                    .replace(R.id.fragmentContainer, EmergencySOSFragment())
+                    .commit()
+            }
         }
 
         binding.bottomNav.setOnItemSelectedListener { item ->
@@ -61,6 +66,17 @@ class MainActivity : AppCompatActivity() {
                 .replace(R.id.fragmentContainer, fragment)
                 .commit()
             true
+        }
+    }
+
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val navigateTo = intent?.getStringExtra("extra_navigate_to")
+        if (navigateTo == "mesh") {
+            binding.bottomNav.selectedItemId = R.id.nav_mesh
+        } else if (navigateTo == "sos") {
+            binding.bottomNav.selectedItemId = R.id.nav_sos
         }
     }
 

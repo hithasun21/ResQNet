@@ -39,6 +39,7 @@ def get_packets(limit: int = Query(50, ge=1, le=500), db=Depends(get_db)):
     """
     rows = (
         db.query(PacketMetrics)
+        .filter(PacketMetrics.is_simulated == False)
         .order_by(PacketMetrics.id.desc())
         .limit(limit)
         .all()

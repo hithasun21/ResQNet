@@ -14,8 +14,10 @@ import android.net.wifi.p2p.WifiP2pInfo
 import android.net.wifi.p2p.WifiP2pManager
 import android.os.Build
 import android.os.Looper
+import android.util.Log
 import androidx.core.content.ContextCompat
 import com.resqnet.models.NodeInfo
+import com.resqnet.utils.DeviceIdProvider
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -306,17 +308,16 @@ class WifiDirectManager(
                 /**
                  * Automatically connect to a discovered peer.
                  *
-                 * We only start one connection attempt at a time.
+                 * Connect ONLY to peers in AVAILABLE state to avoid interrupting
+                 * INVITED or already CONNECTED peers.
                  */
                 val target =
                     devices.firstOrNull { device ->
-
-                        device.status !=
-                                WifiP2pDevice.CONNECTED
+                        device.status == WifiP2pDevice.AVAILABLE
                     }
 
-                if (target != null) {
-
+                if (target != null && !connectionInProgress) {
+                    Log.i("ResQNet-MeshSOS", "requestPeers: found available peer ${target.deviceName} (${target.deviceAddress}), initiating connect")
                     connectToPeer(target)
                 }
             }
@@ -360,12 +361,15 @@ class WifiDirectManager(
         connectionInProgress = true
         connectingPeerAddress = peerAddress
 
+        val myDeviceId = DeviceIdProvider.getDeviceId(context)
         val config =
             WifiP2pConfig().apply {
-
-                deviceAddress =
-                    peerAddress
+                deviceAddress = peerAddress
+                // Deterministic intent prevents GO negotiation collision when both phones initiate
+                groupOwnerIntent = if (myDeviceId > peerAddress) 15 else 0
             }
+
+        Log.i("ResQNet-MeshSOS", "connectToPeer: connecting to $peerAddress (intent=${config.groupOwnerIntent})")
 
         try {
 
@@ -375,19 +379,12 @@ class WifiDirectManager(
                 object : WifiP2pManager.ActionListener {
 
                     override fun onSuccess() {
-
-                        /**
-                         * The successful connect() call means
-                         * Android accepted the connection request.
-                         *
-                         * Actual group formation is reported through
-                         * WIFI_P2P_CONNECTION_CHANGED_ACTION.
-                         */
+                        Log.i("ResQNet-MeshSOS", "connectToPeer: OS accepted connect to $peerAddress")
                         requestConnectionInfo()
                     }
 
                     override fun onFailure(reason: Int) {
-
+                        Log.w("ResQNet-MeshSOS", "connectToPeer: connect failed for $peerAddress, reason=$reason")
                         connectionInProgress = false
                         connectingPeerAddress = null
                     }
@@ -420,6 +417,10 @@ class WifiDirectManager(
             ) { info ->
 
                 if (info != null) {
+                    Log.i(
+                        "ResQNet-MeshSOS",
+                        "requestConnectionInfo: groupFormed=${info.groupFormed}, isGroupOwner=${info.isGroupOwner}, groupOwnerAddress=${info.groupOwnerAddress?.hostAddress}"
+                    )
 
                     if (info.groupFormed) {
 
@@ -433,6 +434,9 @@ class WifiDirectManager(
                          * correct TCP peer address.
                          */
                         onConnectionInfo(info)
+                    } else {
+                        connectionInProgress = false
+                        connectingPeerAddress = null
                     }
                 }
             }

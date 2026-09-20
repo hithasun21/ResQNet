@@ -2,10 +2,14 @@ package com.resqnet.repository
 
 import android.content.Context
 import android.net.wifi.p2p.WifiP2pInfo
+import android.util.Log
 import com.resqnet.data.LocationRepository
+import com.resqnet.data.mappers.EntityMappers
 import com.resqnet.database.ResQNetDatabase
 import com.resqnet.database.entities.NodeDeviceEntity
 import com.resqnet.database.entities.PacketLogEntity
+import com.resqnet.utils.DeviceIdProvider
+import com.resqnet.utils.NotificationHelper
 import com.resqnet.mesh.DuplicateSuppressionManager
 import com.resqnet.mesh.MeshForwardingEngine
 import com.resqnet.mesh.MeshSocketManager
@@ -36,7 +40,7 @@ import kotlinx.coroutines.launch
  */
 class MeshRepository(
     context: Context,
-    database: ResQNetDatabase,
+    private val database: ResQNetDatabase,
     private val sosRepository: SOSRepository,
     connectivityMonitor: ConnectivityMonitor,
     val socketManager: MeshSocketManager,
@@ -53,6 +57,9 @@ class MeshRepository(
 
     private val packetLogDao =
         database.packetLogDao()
+
+    private val sosDao =
+        database.sosPacketDao()
 
     private val duplicateManager =
         DuplicateSuppressionManager(
@@ -135,6 +142,12 @@ class MeshRepository(
     }
 
     init {
+        socketManager.onPeerConnected = { peerHost ->
+            Log.i("ResQNet-MeshSOS", "MeshRepository: peer connected ($peerHost), immediately flushing DTN queue")
+            CoroutineScope(Dispatchers.IO).launch {
+                dtnQueueManager.processRetryBatch()
+            }
+        }
 
         /**
          * Start Wi-Fi Direct monitoring.
@@ -172,7 +185,7 @@ class MeshRepository(
          * an endless packet loop.
          */
         if (duplicateManager.isDuplicate(packet)) {
-
+            Log.d("ResQNet-MeshSOS", "Duplicate packet suppressed: ${packet.messageId} from $peerHost")
             logPacket(
                 packet.messageId,
                 "DUPLICATE",
@@ -189,25 +202,104 @@ class MeshRepository(
         when (packet.packetType) {
 
             PacketType.SOS_ALERT.name -> {
+                Log.i(
+                    "ResQNet-MeshSOS",
+                    "Received SOS_ALERT from $peerHost: id=${packet.messageId}, origin=${packet.originDeviceId}, hop=${packet.hopCount}, ttl=${packet.ttl}"
+                )
 
                 logPacket(
                     packet.messageId,
                     "RECEIVED",
-                    "From $peerHost",
+                    "From $peerHost (hop ${packet.hopCount})",
                     packet.hopCount
                 )
 
-                /**
-                 * If this node has internet access,
-                 * it acts as a gateway.
-                 */
-                if (
-                    gatewayDetector
-                        .announceAsGateway()
-                ) {
+                val localDeviceId = DeviceIdProvider.getDeviceId(appContext)
 
-                    sosRepository
-                        .syncToCloud(packet)
+                // Loop prevention: do not process or relay if we are already in route path
+                if (packet.routePath.contains(localDeviceId)) {
+                    Log.d("ResQNet-MeshSOS", "Loop detected: $localDeviceId already in routePath ${packet.routePath}")
+                    return
+                }
+
+                // Check that the packet didn't originate from this device itself
+                if (packet.originDeviceId == localDeviceId) {
+                    Log.d("ResQNet-MeshSOS", "Self packet ignored: origin is local device $localDeviceId")
+                    return
+                }
+
+                if (!packet.canForward()) {
+                    Log.d("ResQNet-MeshSOS", "Packet cannot be forwarded: ttl=${packet.ttl}, hops=${packet.hopCount}")
+                    logPacket(packet.messageId, "DROPPED", "TTL expired or max hops reached", packet.hopCount)
+                    return
+                }
+
+                Log.i(
+                    "ResQNet-MeshSOS",
+                    "INCOMING_SOS_DETECTED: Valid new SOS packet from ${packet.originDeviceId.ifEmpty { packet.deviceId }}: id=${packet.messageId}, hop=${packet.hopCount}"
+                )
+
+                // Display incoming emergency SOS notification popup on Phone B
+                try {
+                    NotificationHelper.showIncomingSOSNotification(appContext, packet)
+                } catch (e: Exception) {
+                    Log.e("ResQNet-MeshSOS", "NOTIFICATION_ERROR: Failed to trigger notification: ${e.message}", e)
+                }
+
+                // Increment hopCount, decrement TTL, append routePath
+                val relayedPacket = packet.forRelay(localDeviceId)
+                Log.i(
+                    "ResQNet-MeshSOS",
+                    "Prepared relayed SOS: id=${relayedPacket.messageId}, hop=${relayedPacket.hopCount}, ttl=${relayedPacket.ttl}, route=${relayedPacket.routePath}"
+                )
+
+                val isGateway = gatewayDetector.announceAsGateway()
+
+                if (isGateway) {
+                    Log.i("ResQNet-MeshSOS", "This device is Gateway (internet available). Forwarding relayed SOS to cloud...")
+
+                    // Persist to local database
+                    val entity = EntityMappers.meshPacketToEntity(relayedPacket, "RECEIVED")
+                    sosDao.insert(entity)
+
+                    // Sync to cloud
+                    val cloudSent = sosRepository.syncToCloud(relayedPacket)
+                    if (cloudSent) {
+                        sosRepository.updateTransmissionStatus(relayedPacket.messageId, "SENT_CLOUD")
+                        logPacket(
+                            relayedPacket.messageId,
+                            "SENT",
+                            "Gateway cloud sync success (hop ${relayedPacket.hopCount})",
+                            relayedPacket.hopCount
+                        )
+                        try {
+                            AnalyticsRepository(appContext, database).uploadUnsyncedAnalytics()
+                        } catch (_: Exception) {}
+                        Log.i("ResQNet-MeshSOS", "Gateway cloud sync SUCCESS for SOS ${relayedPacket.messageId}")
+                    } else {
+                        Log.w("ResQNet-MeshSOS", "Gateway cloud sync failed. Enqueuing for DTN retry.")
+                        dtnQueueManager.enqueue(relayedPacket)
+                    }
+                } else {
+                    Log.i("ResQNet-MeshSOS", "This device is offline relay. Persisting to DTN queue and broadcasting to mesh...")
+
+                    // Persist locally as PENDING
+                    val entity = EntityMappers.meshPacketToEntity(relayedPacket, "PENDING")
+                    sosDao.insert(entity)
+
+                    // Enqueue in DTN for later retry when internet becomes available
+                    dtnQueueManager.enqueue(relayedPacket)
+
+                    // Forward over mesh to other peers
+                    val broadcastSent = socketManager.broadcastPacket(relayedPacket)
+                    if (broadcastSent) {
+                        logPacket(
+                            relayedPacket.messageId,
+                            "RELAYED",
+                            "Hop ${relayedPacket.hopCount}",
+                            relayedPacket.hopCount
+                        )
+                    }
                 }
             }
 
@@ -228,28 +320,6 @@ class MeshRepository(
                     )
             }
         }
-
-        /**
-         * Prepare the packet for the next hop.
-         */
-        val relayPacket =
-            forwardingEngine
-                .prepareRelay(packet)
-
-        if (relayPacket != null) {
-
-            socketManager
-                .broadcastPacket(
-                    relayPacket
-                )
-
-            logPacket(
-                packet.messageId,
-                "RELAYED",
-                "Hop ${relayPacket.hopCount}",
-                relayPacket.hopCount
-            )
-        }
     }
 
     /**
@@ -266,13 +336,17 @@ class MeshRepository(
             socketManager
                 .broadcastPacket(packet)
 
-        if (!sent) {
-
-            /**
-             * It was already inserted into DTN by
-             * SOSRepository, so we deliberately do
-             * not enqueue it again here.
-             */
+        if (sent) {
+            dtnQueueManager.markDelivered(packet.messageId)
+            logPacket(
+                packet.messageId,
+                "SENT",
+                "Mesh transmission success",
+                packet.hopCount
+            )
+            Log.i("ResQNet-MeshSOS", "broadcastSOS: packet ${packet.messageId} successfully transmitted via mesh")
+        } else {
+            Log.d("ResQNet-MeshSOS", "broadcastSOS: packet ${packet.messageId} could not be transmitted (peers empty or failed), remains in DTN queue")
         }
 
         return sent
@@ -283,19 +357,23 @@ class MeshRepository(
     ) {
 
         if (!info.groupFormed) {
+            Log.d("ResQNet-MeshSOS", "handleWifiConnection: groupFormed is false")
             return
         }
 
-        val host =
-            info.groupOwnerAddress
-                ?.hostAddress
-                ?: return
+        socketManager.startServer()
 
-        socketManager
-            .registerPeer(
-                "group_owner",
-                host
-            )
+        if (!info.isGroupOwner) {
+            val host =
+                info.groupOwnerAddress
+                    ?.hostAddress
+                    ?: return
+
+            Log.i("ResQNet-MeshSOS", "handleWifiConnection: Client mode, connecting to Group Owner at $host:8988")
+            socketManager.connectToHost(host)
+        } else {
+            Log.i("ResQNet-MeshSOS", "handleWifiConnection: Group Owner mode, ServerSocket listening on 8988, awaiting client connections")
+        }
     }
 
     private suspend fun persistPeer(

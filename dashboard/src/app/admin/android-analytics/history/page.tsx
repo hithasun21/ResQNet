@@ -90,7 +90,7 @@ export default function PacketHistoryViewPage() {
 
   useEffect(() => {
     fetchAlerts();
-    const iv = setInterval(fetchAlerts, 20000);
+    const iv = setInterval(fetchAlerts, 5000);
     return () => clearInterval(iv);
   }, [fetchAlerts]);
 

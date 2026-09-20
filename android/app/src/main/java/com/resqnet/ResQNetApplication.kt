@@ -15,6 +15,9 @@ import com.resqnet.workers.DtnRetryWorker
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import java.util.concurrent.TimeUnit
 
 /**
@@ -147,10 +150,22 @@ class ResQNetApplication : Application() {
             .createChannels(this)
 
         // ---------------------------------------------------------
-        // START DTN BACKGROUND RETRY
+        // START DTN BACKGROUND RETRY & REACTIVE ONLINE FLUSH
         // ---------------------------------------------------------
         scheduleDtnRetryWorker()
         meshRepository.wifiDirectManager.start()
+
+        CoroutineScope(Dispatchers.IO).launch {
+            connectivityMonitor.hasInternet.collect { online ->
+                if (online) {
+                    try {
+                        dtnQueueManager.processRetryBatch()
+                        analyticsRepository.uploadUnsyncedAnalytics()
+                    } catch (_: Exception) {
+                    }
+                }
+            }
+        }
     }
 
     /**
