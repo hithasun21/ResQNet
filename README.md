@@ -184,30 +184,7 @@ Additional monitoring endpoints are used by the dashboard.
 
 Refer to the backend's FastAPI Swagger documentation for the current request and response schemas.
 
-## 8. Physical Testing and Validation
-
-ResQNet is being evaluated using actual Android devices to validate its offline communication capabilities.
-
-### Physical Test: Offline-to-Online SOS Transmission
-
-| Device | Role |
-|---|---|
-| vivo 1906 | Offline victim device |
-| OPPO CPH2219 | Internet-connected gateway device |
-
-**Test workflow:**
-
-1. The vivo 1906 generates an SOS without internet connectivity.
-2. The SOS packet is stored locally.
-3. The packet is transferred through Wi-Fi Direct communication.
-4. The OPPO CPH2219 receives the emergency packet.
-5. The gateway synchronizes the packet with the FastAPI backend.
-
-**Latest observed result:** Successful offline-to-online SOS transmission, with the packet reaching the FastAPI backend after approximately one minute.
-
-Further testing is required to evaluate delivery latency, multi-hop forwarding, packet loss, network reliability, and performance under different connectivity conditions.
-
-## 9. Installation and Configuration
+## 8. Installation and Configuration
 
 The following instructions provide a general setup outline. Update repository-specific paths and configuration values according to the current source code.
 
@@ -317,7 +294,7 @@ http://<YOUR_COMPUTER_LAN_IP>:8000/
 
 Configure the dashboard's backend URL consistently with the backend deployment.
 
-## 10. Limitations
+## 9. Limitations
 
 - SOS delivery depends on the availability of nearby participating devices.
 - Multi-hop forwarding performance requires further physical validation.
@@ -326,7 +303,7 @@ Configure the dashboard's backend URL consistently with the backend deployment.
 - Voice-triggered detection may be affected by background noise and speech recognition accuracy.
 - Large-scale deployment and disaster-environment testing remain future validation requirements.
 
-## 11. Future Enhancements
+## 10. Future Enhancements
 
 - Improve multi-hop routing and forwarding efficiency.
 - Implement advanced duplicate packet detection and delivery acknowledgement mechanisms.
@@ -337,7 +314,7 @@ Configure the dashboard's backend URL consistently with the backend deployment.
 - Enhance packet delivery reliability and reduce synchronization latency.
 - Extend disaster context analysis using additional real-world data sources.
 
-## 12. Team Contributions
+## 11. Team Contributions
 
 ResQNet is developed as a collaborative final-year engineering project.
 
@@ -347,7 +324,7 @@ ResQNet is developed as a collaborative final-year engineering project.
 | Member 2 | Backend development and AI integration |
 | Member 3 | Web dashboard development |
 
-## 14. Contributing
+## 12. Contributing
 
 Contributions, improvements, and suggestions are welcome.
 
