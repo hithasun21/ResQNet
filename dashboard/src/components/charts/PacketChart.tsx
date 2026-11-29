@@ -26,28 +26,44 @@ export default function PacketChart() {
   const [error, setError] = useState("");
 
   useEffect(() => {
+    let cancelled = false;
+
     const fetchPacketAnalytics = async () => {
       try {
         const response = await fetch(
-          `${getBackendUrl()}/packet-analytics`
+          `${getBackendUrl()}/packet-analytics`,
+          { cache: "no-store" }
         );
 
         if (!response.ok) {
-          throw new Error("Failed to fetch packet analytics");
+          throw new Error(`Failed to fetch packet analytics (HTTP ${response.status})`);
         }
 
         const data: PacketAnalytics = await response.json();
 
-        setAnalytics(data);
+        if (!cancelled) {
+          setAnalytics(data);
+          setError("");
+        }
       } catch (err) {
         console.error("Packet analytics error:", err);
-        setError("Unable to load packet analytics.");
+        if (!cancelled) {
+          setAnalytics(null);
+          setError("Unable to load packet analytics.");
+        }
       } finally {
-        setLoading(false);
+        if (!cancelled) {
+          setLoading(false);
+        }
       }
     };
 
     fetchPacketAnalytics();
+    const interval = setInterval(fetchPacketAnalytics, 15000);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
   }, []);
 
   if (loading) {

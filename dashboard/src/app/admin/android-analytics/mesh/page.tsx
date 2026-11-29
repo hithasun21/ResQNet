@@ -1,6 +1,5 @@
 "use client";
 
-import { useState } from "react";
 import Link from "next/link";
 import MainLayout from "@/components/layout/MainLayout";
 import {
@@ -9,32 +8,11 @@ import {
   Radio,
   Share2,
   AlertTriangle,
-  RefreshCw,
-  Info,
   ShieldCheck,
+  Info,
 } from "lucide-react";
 
-interface NodeDevice {
-  deviceId: string;
-  deviceName: string;
-  macAddress: string;
-  isGateway: boolean;
-  signalStrength: number;
-  reliabilityScore: number;
-  lastSeenTimestamp: number;
-}
-
 export default function AndroidMeshNetworkViewPage() {
-  // Real state: The Android app stores mesh nodes locally in Room (node_devices)
-  // and connection state in in-memory StateFlow. The backend maintains no live
-  // handset websocket/heartbeat registry.
-  const [nodes] = useState<NodeDevice[]>([]);
-  const [refreshing, setRefreshing] = useState(false);
-
-  const handleRefresh = () => {
-    setRefreshing(true);
-    setTimeout(() => setRefreshing(false), 600);
-  };
 
   return (
     <MainLayout>
@@ -66,14 +44,9 @@ export default function AndroidMeshNetworkViewPage() {
             </div>
           </div>
 
-          <button
-            onClick={handleRefresh}
-            disabled={refreshing}
-            className="inline-flex items-center gap-2 px-4 py-2 bg-white border border-gray-200 rounded-xl text-sm font-medium text-gray-700 hover:bg-gray-50 shadow-sm transition-all self-start sm:self-auto disabled:opacity-50"
-          >
-            <RefreshCw className={`w-4 h-4 ${refreshing ? "animate-spin" : ""}`} />
-            Refresh
-          </button>
+          <span className="px-3 py-1 bg-amber-50 text-amber-700 border border-amber-200 rounded-full text-xs font-medium self-start sm:self-auto">
+            Device-Local Only
+          </span>
         </div>
 
         {/* Prominent Architectural Limitation Banner */}
@@ -98,18 +71,18 @@ export default function AndroidMeshNetworkViewPage() {
           </div>
         </div>
 
-        {/* Handset Connection State Cards — Mirroring Android ConnectionState model */}
+        {/* Handset Connection State Cards — Unavailable centrally */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-6">
           <div className="bg-white rounded-2xl shadow p-6 border border-gray-100">
             <div className="flex items-center gap-2 text-xs font-semibold text-gray-500 uppercase tracking-wider mb-2">
               <Radio className="w-4 h-4 text-teal-600" />
               Mesh Active State
             </div>
-            <p className="text-2xl font-bold text-gray-800">
-              Offline / Local
+            <p className="text-xl font-bold text-gray-500">
+              Unavailable (Device-Local)
             </p>
             <p className="text-xs text-gray-400 mt-1">
-              Reflects handset <code className="font-mono text-[11px]">isMeshActive</code> (active when handset radio is running)
+              Central backend does not collect handset <code className="font-mono text-[11px]">isMeshActive</code> telemetry
             </p>
           </div>
 
@@ -118,11 +91,11 @@ export default function AndroidMeshNetworkViewPage() {
               <ShieldCheck className="w-4 h-4 text-blue-600" />
               Gateway Role
             </div>
-            <p className="text-2xl font-bold text-gray-800">
-              Peer / Unassigned
+            <p className="text-xl font-bold text-gray-500">
+              Unavailable (Device-Local)
             </p>
             <p className="text-xs text-gray-400 mt-1">
-              Reflects handset <code className="font-mono text-[11px]">isGatewayNode</code> (elected when cellular/Wi-Fi uplink exists)
+              Central backend does not collect handset <code className="font-mono text-[11px]">isGatewayNode</code> telemetry
             </p>
           </div>
 
@@ -131,16 +104,16 @@ export default function AndroidMeshNetworkViewPage() {
               <Share2 className="w-4 h-4 text-purple-600" />
               Active Handset Peers
             </div>
-            <p className="text-2xl font-bold text-gray-800">
-              0 Discovered
+            <p className="text-xl font-bold text-gray-500">
+              Unavailable (Device-Local)
             </p>
             <p className="text-xs text-gray-400 mt-1">
-              Reflects handset <code className="font-mono text-[11px]">meshPeerCount</code> via local P2P group negotiation
+              Central backend does not collect handset <code className="font-mono text-[11px]">meshPeerCount</code> telemetry
             </p>
           </div>
         </div>
 
-        {/* Discovered Wi-Fi Direct Nodes Table — Mirroring Android NodeDeviceEntity */}
+        {/* Discovered Wi-Fi Direct Nodes — unavailable centrally */}
         <div className="bg-white rounded-2xl shadow p-6 border border-gray-100">
           <div className="flex items-center justify-between mb-4">
             <div>
@@ -156,58 +129,15 @@ export default function AndroidMeshNetworkViewPage() {
             </span>
           </div>
 
-          {nodes.length === 0 ? (
-            <div className="py-12 text-center text-gray-500 bg-slate-50/50 rounded-xl border border-dashed border-gray-200">
-              <Wifi className="w-8 h-8 text-gray-400 mx-auto mb-2 opacity-60" />
-              <p className="font-medium text-gray-700">No remote handset nodes reported to cloud</p>
-              <p className="text-xs text-gray-400 mt-1 max-w-lg mx-auto leading-relaxed">
-                Handsets store discovered peers in their local Room database (<code className="font-mono text-[11px]">node_devices</code>).
-                Because handsets route via off-grid Wi-Fi Direct, peer heartbeats are not streamed to the central cloud.
-                Physical peer discovery is visible on the Android handset in the <strong>Mesh Network</strong> tab.
-              </p>
-            </div>
-          ) : (
-            <div className="overflow-x-auto rounded-xl border border-gray-100">
-              <table className="w-full text-left text-sm">
-                <thead className="bg-slate-50 text-xs text-gray-500 uppercase border-b">
-                  <tr>
-                    <th className="px-4 py-3">Device Name / ID</th>
-                    <th className="px-4 py-3">Role</th>
-                    <th className="px-4 py-3">Signal Strength</th>
-                    <th className="px-4 py-3">Reliability</th>
-                    <th className="px-4 py-3">Last Seen</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-gray-50">
-                  {nodes.map((n) => (
-                    <tr key={n.deviceId} className="hover:bg-slate-50">
-                      <td className="px-4 py-3 font-medium text-gray-900">
-                        {n.deviceName || n.deviceId}
-                      </td>
-                      <td className="px-4 py-3">
-                        <span
-                          className={`px-2 py-0.5 rounded-full text-xs font-semibold ${
-                            n.isGateway
-                              ? "bg-purple-100 text-purple-700"
-                              : "bg-gray-100 text-gray-700"
-                          }`}
-                        >
-                          {n.isGateway ? "GATEWAY" : "PEER"}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3 text-gray-600">{n.signalStrength}%</td>
-                      <td className="px-4 py-3 text-gray-600 font-mono text-xs">
-                        {n.reliabilityScore.toFixed(2)}
-                      </td>
-                      <td className="px-4 py-3 text-gray-500 text-xs">
-                        {new Date(n.lastSeenTimestamp).toLocaleString()}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
+          <div className="py-12 text-center text-gray-500 bg-slate-50/50 rounded-xl border border-dashed border-gray-200">
+            <Wifi className="w-8 h-8 text-gray-400 mx-auto mb-2 opacity-60" />
+            <p className="font-medium text-gray-700">No remote handset nodes reported to cloud</p>
+            <p className="text-xs text-gray-400 mt-1 max-w-lg mx-auto leading-relaxed">
+              Handsets store discovered peers in their local Room database (<code className="font-mono text-[11px]">node_devices</code>).
+              Because handsets route via off-grid Wi-Fi Direct, peer heartbeats are not streamed to the central cloud.
+              Physical peer discovery is visible on the Android handset in the <strong>Mesh Network</strong> tab.
+            </p>
+          </div>
         </div>
 
         {/* Technical Architecture Contract Reference */}

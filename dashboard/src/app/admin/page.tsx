@@ -37,6 +37,7 @@ export default function AdminPage() {
   const [dashStats, setDashStats] = useState<DashboardStats | null>(null);
   const [packetStats, setPacketStats] = useState<PacketAnalytics | null>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
 
   const fetchStats = useCallback(async () => {
     try {
@@ -45,17 +46,34 @@ export default function AdminPage() {
         fetch(`${getBackendUrl()}/packet-analytics`, { cache: "no-store" }),
       ]);
 
+      const errors: string[] = [];
+
       if (dashRes.ok) {
         const d: DashboardStats = await dashRes.json();
         setDashStats(d);
+      } else {
+        setDashStats(null);
+        errors.push(`dashboard HTTP ${dashRes.status}`);
       }
 
       if (packetRes.ok) {
         const p: PacketAnalytics = await packetRes.json();
         setPacketStats(p);
+      } else {
+        setPacketStats(null);
+        errors.push(`packet-analytics HTTP ${packetRes.status}`);
+      }
+
+      if (errors.length > 0) {
+        setError(`Unable to load some admin statistics (${errors.join(", ")}).`);
+      } else {
+        setError("");
       }
     } catch (err) {
       console.error("Admin stats fetch error:", err);
+      setDashStats(null);
+      setPacketStats(null);
+      setError("Unable to load admin statistics from backend.");
     } finally {
       setLoading(false);
     }
@@ -95,6 +113,12 @@ export default function AdminPage() {
             System monitoring, network analytics and administration.
           </p>
         </div>
+
+        {error && (
+          <div className="bg-red-50 border border-red-200 rounded-xl p-4">
+            <p className="text-red-600 text-sm font-medium">{error}</p>
+          </div>
+        )}
 
         {/* Admin Statistics */}
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-6">

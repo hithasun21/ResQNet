@@ -17,19 +17,28 @@ def get_live_packets():
 
         total_packets = (
             db.query(PacketMetrics)
-            .filter(PacketMetrics.status.in_(outcome_statuses))
+            .filter(
+                PacketMetrics.status.in_(outcome_statuses),
+                PacketMetrics.is_simulated == False,  # noqa: E712
+            )
             .count()
         )
 
         delivered_packets = (
             db.query(PacketMetrics)
-            .filter(PacketMetrics.status == "SUCCESS")
+            .filter(
+                PacketMetrics.status == "SUCCESS",
+                PacketMetrics.is_simulated == False,  # noqa: E712
+            )
             .count()
         )
 
         dropped_packets = (
             db.query(PacketMetrics)
-            .filter(PacketMetrics.status == "DROPPED")
+            .filter(
+                PacketMetrics.status == "DROPPED",
+                PacketMetrics.is_simulated == False,  # noqa: E712
+            )
             .count()
         )
 

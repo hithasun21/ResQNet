@@ -14,9 +14,12 @@ import com.resqnet.ResQNetApplication
 import com.resqnet.api.ApiClient
 import com.resqnet.models.ConnectionState
 import com.resqnet.models.PacketPriority
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -51,6 +54,43 @@ class MainViewModel(
     val ackMessage:
             LiveData<String?> =
         _ackMessage
+
+    private val activeSosMessageId =
+        MutableStateFlow<String?>(null)
+
+    init {
+        @OptIn(ExperimentalCoroutinesApi::class)
+        viewModelScope.launch {
+            activeSosMessageId
+                .flatMapLatest { id ->
+                    if (id == null) {
+                        flowOf(null)
+                    } else {
+                        app.sosRepository.observeSOSById(id)
+                    }
+                }
+                .collect { entity ->
+                    if (entity == null) return@collect
+                    when (entity.transmissionStatus) {
+                        "PENDING" -> {
+                            _sosState.value = SosUiState.Queued(entity.messageId)
+                        }
+                        "SENT_MESH" -> {
+                            _sosState.value = SosUiState.Relayed(entity.messageId)
+                        }
+                        "SENT_CLOUD", "ACKNOWLEDGED" -> {
+                            _sosState.value = SosUiState.Delivered(entity.messageId)
+                            if (entity.transmissionStatus == "ACKNOWLEDGED" && _ackMessage.value.isNullOrBlank()) {
+                                _ackMessage.value = "Delivered to cloud (Gateway ACK)"
+                            }
+                        }
+                        "FAILED" -> {
+                            _sosState.value = SosUiState.Failed("SOS delivery failed or expired")
+                        }
+                    }
+                }
+        }
+    }
 
     /**
      * Trigger a manual SOS.
@@ -92,6 +132,9 @@ class MainViewModel(
                                 packet.messageId
                     )
 
+                    _ackMessage.value = null
+                    activeSosMessageId.value = packet.messageId
+
                     /*
                      * -------------------------------------------------
                      * 1. INTERNET FIRST
@@ -119,7 +162,7 @@ class MainViewModel(
                         if (cloudSent) {
 
                             _sosState.value =
-                                SosUiState.Success(
+                                SosUiState.Delivered(
                                     packet.messageId
                                 )
 
@@ -166,7 +209,7 @@ class MainViewModel(
                         )
 
                         _sosState.value =
-                            SosUiState.Success(
+                            SosUiState.Relayed(
                                 packet.messageId
                             )
 
@@ -201,6 +244,7 @@ class MainViewModel(
                         error
                     )
 
+                    activeSosMessageId.value = null
                     _sosState.value =
                         SosUiState.Failed(
                             error.message
@@ -264,11 +308,15 @@ class MainViewModel(
         object Sending :
             SosUiState()
 
-        data class Success(
+        data class Queued(
             val messageId: String
         ) : SosUiState()
 
-        data class Queued(
+        data class Relayed(
+            val messageId: String
+        ) : SosUiState()
+
+        data class Delivered(
             val messageId: String
         ) : SosUiState()
 

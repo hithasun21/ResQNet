@@ -18,7 +18,10 @@ import com.resqnet.mesh.wifi.WifiDirectManager
 import com.resqnet.models.ConnectionState
 import com.resqnet.models.MeshPacket
 import com.resqnet.models.NodeInfo
+import com.resqnet.models.PacketPriority
 import com.resqnet.models.PacketType
+import com.resqnet.utils.PacketHasher
+import java.util.UUID
 import com.resqnet.networking.ConnectivityMonitor
 import com.resqnet.networking.GatewayDetector
 import kotlinx.coroutines.CoroutineScope
@@ -143,7 +146,7 @@ class MeshRepository(
 
     init {
         socketManager.onPeerConnected = { peerHost ->
-            Log.i("ResQNet-MeshSOS", "MeshRepository: peer connected ($peerHost), immediately flushing DTN queue")
+            Log.i("ResQNet-MeshSOS", "DTN_FLUSH_TRIGGERED: peer connected ($peerHost), immediately flushing DTN queue")
             CoroutineScope(Dispatchers.IO).launch {
                 dtnQueueManager.processRetryBatch()
             }
@@ -250,7 +253,7 @@ class MeshRepository(
                 val relayedPacket = packet.forRelay(localDeviceId)
                 Log.i(
                     "ResQNet-MeshSOS",
-                    "Prepared relayed SOS: id=${relayedPacket.messageId}, hop=${relayedPacket.hopCount}, ttl=${relayedPacket.ttl}, route=${relayedPacket.routePath}"
+                    "RELAY_PACKET_CREATED: id=${relayedPacket.messageId}, hop=${relayedPacket.hopCount}, ttl=${relayedPacket.ttl}, route=${relayedPacket.routePath}"
                 )
 
                 val isGateway = gatewayDetector.announceAsGateway()
@@ -275,7 +278,8 @@ class MeshRepository(
                         try {
                             AnalyticsRepository(appContext, database).uploadUnsyncedAnalytics()
                         } catch (_: Exception) {}
-                        Log.i("ResQNet-MeshSOS", "Gateway cloud sync SUCCESS for SOS ${relayedPacket.messageId}")
+                        Log.i("ResQNet-MeshSOS", "GATEWAY_CLOUD_SYNC_SUCCESS: for SOS ${relayedPacket.messageId} (hop ${relayedPacket.hopCount})")
+                        sendDeliveryAck(relayedPacket)
                     } else {
                         Log.w("ResQNet-MeshSOS", "Gateway cloud sync failed. Enqueuing for DTN retry.")
                         dtnQueueManager.enqueue(relayedPacket)
@@ -300,6 +304,64 @@ class MeshRepository(
                             relayedPacket.hopCount
                         )
                     }
+                }
+            }
+
+            PacketType.ACKNOWLEDGEMENT.name -> {
+                val ackForId = packet.ackForMessageId
+                if (ackForId.isBlank()) {
+                    Log.w("ResQNet-MeshSOS", "ACK_INVALID: missing ack_for_message_id in ${packet.messageId}")
+                    return
+                }
+
+                val localDeviceId = DeviceIdProvider.getDeviceId(appContext)
+                val existingSos = sosDao.getById(ackForId)
+                val isOriginTarget =
+                    packet.targetDeviceId == localDeviceId ||
+                        (packet.targetDeviceId.isBlank() && existingSos?.deviceId == localDeviceId)
+
+                if (isOriginTarget) {
+                    sosRepository.markAcknowledged(ackForId)
+                    dtnQueueManager.markDelivered(ackForId)
+                    logPacket(
+                        ackForId,
+                        "ACKNOWLEDGED",
+                        "Cloud delivery confirmed by gateway ${packet.originDeviceId}",
+                        packet.hopCount
+                    )
+                    Log.i(
+                        "ResQNet-MeshSOS",
+                        "SOS_ACK_RECEIVED: origin confirmed cloud delivery for SOS $ackForId via $peerHost (ackId=${packet.messageId})"
+                    )
+                    return
+                }
+
+                if (packet.routePath.contains(localDeviceId)) {
+                    Log.d("ResQNet-MeshSOS", "ACK loop detected: $localDeviceId already in ${packet.routePath}")
+                    return
+                }
+
+                if (packet.originDeviceId == localDeviceId) {
+                    return
+                }
+
+                if (!packet.canForward()) {
+                    Log.d("ResQNet-MeshSOS", "ACK dropped: TTL=${packet.ttl}, hops=${packet.hopCount}")
+                    return
+                }
+
+                if (existingSos != null) {
+                    sosRepository.markAcknowledged(ackForId)
+                    dtnQueueManager.markDelivered(ackForId)
+                }
+
+                val relayedAck = packet.forRelay(localDeviceId)
+                val relayed = socketManager.broadcastPacket(relayedAck)
+                if (relayed) {
+                    logPacket(ackForId, "ACK_RELAYED", "Hop ${relayedAck.hopCount}", relayedAck.hopCount)
+                } else {
+                    Log.i("ResQNet-MeshSOS", "ACK_QUEUED: origin unreachable from relay, enqueueing ACK for $ackForId")
+                    dtnQueueManager.enqueue(relayedAck)
                 }
             }
 
@@ -338,6 +400,7 @@ class MeshRepository(
 
         if (sent) {
             dtnQueueManager.markDelivered(packet.messageId)
+            sosRepository.markSentMeshIfPending(packet.messageId)
             logPacket(
                 packet.messageId,
                 "SENT",
@@ -350,6 +413,57 @@ class MeshRepository(
         }
 
         return sent
+    }
+
+    /**
+     * Called when a queued SOS is confirmed persisted in FastAPI via DTN retry.
+     * Generates a delivery ACK only if the SOS originated on another device.
+     */
+    suspend fun handleCloudDeliveryConfirmed(packet: MeshPacket) {
+        if (packet.packetType != PacketType.SOS_ALERT.name) return
+        val localDeviceId = DeviceIdProvider.getDeviceId(appContext)
+        val originId = packet.originDeviceId.ifEmpty { packet.routePath.firstOrNull().orEmpty() }
+        if (originId.isNotEmpty() && originId != localDeviceId) {
+            sendDeliveryAck(packet)
+        }
+    }
+
+    /**
+     * Generates and transmits an end-to-end delivery ACK back toward the originating device.
+     * Falls back to DTN queue if the originating device or relay is temporarily unreachable.
+     */
+    suspend fun sendDeliveryAck(sosPacket: MeshPacket) {
+        val localDeviceId = DeviceIdProvider.getDeviceId(appContext)
+        val targetOrigin = sosPacket.originDeviceId.ifEmpty {
+            sosPacket.routePath.firstOrNull().orEmpty()
+        }
+        if (targetOrigin.isEmpty() || targetOrigin == localDeviceId) {
+            return
+        }
+
+        val ackPacket = MeshPacket(
+            messageId = UUID.randomUUID().toString(),
+            packetType = PacketType.ACKNOWLEDGEMENT.name,
+            timestamp = System.currentTimeMillis(),
+            deviceId = localDeviceId,
+            originDeviceId = localDeviceId,
+            hopCount = 0,
+            ttl = MeshPacket.DEFAULT_TTL,
+            priority = PacketPriority.HIGH.level,
+            routePath = listOf(localDeviceId),
+            ackForMessageId = sosPacket.messageId,
+            targetDeviceId = targetOrigin
+        ).let { it.copy(payloadHash = PacketHasher.hash(it)) }
+
+        val sent = socketManager.broadcastPacket(ackPacket)
+        if (sent) {
+            logPacket(sosPacket.messageId, "ACK_SENT", "ACK sent to mesh for $targetOrigin", 0)
+            Log.i("ResQNet-MeshSOS", "ACK_SENT: delivery ACK ${ackPacket.messageId} sent for SOS ${sosPacket.messageId} -> $targetOrigin")
+        } else {
+            logPacket(sosPacket.messageId, "ACK_QUEUED", "ACK queued in DTN for $targetOrigin", 0)
+            Log.i("ResQNet-MeshSOS", "ACK_QUEUED: no peer reachable, enqueueing ACK ${ackPacket.messageId} for SOS ${sosPacket.messageId}")
+            dtnQueueManager.enqueue(ackPacket)
+        }
     }
 
     private fun handleWifiConnection(

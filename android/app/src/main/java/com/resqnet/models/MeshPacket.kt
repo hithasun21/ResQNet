@@ -28,7 +28,9 @@ data class MeshPacket(
     @Json(name = "silent_mode") val silentMode: Boolean = false,
     @Json(name = "accuracy_meters") val accuracyMeters: Float = 0f,
     @Json(name = "route_path") val routePath: List<String> = emptyList(),
-    @Json(name = "disaster_type") val disasterType: String = "SOS"
+    @Json(name = "disaster_type") val disasterType: String = "SOS",
+    @Json(name = "ack_for_message_id") val ackForMessageId: String = "",
+    @Json(name = "target_device_id") val targetDeviceId: String = ""
 ) {
     /** Returns true if packet can still be forwarded (TTL > 0). */
     fun canForward(): Boolean = ttl > 0 && hopCount < MAX_HOPS

@@ -56,14 +56,18 @@ class EmergencySOSFragment : Fragment() {
                     binding.progressSOS.isVisible = true
                     binding.tvSOSStatus.text = "Transmitting SOS..."
                 }
-                is MainViewModel.SosUiState.Success -> {
-                    binding.progressSOS.isVisible = false
-                    binding.tvSOSStatus.text = "SOS Sent: ${state.messageId.take(8)}"
-                    viewModel.checkAcknowledgement(state.messageId)
-                }
                 is MainViewModel.SosUiState.Queued -> {
                     binding.progressSOS.isVisible = false
                     binding.tvSOSStatus.text = "Queued (DTN): ${state.messageId.take(8)}"
+                }
+                is MainViewModel.SosUiState.Relayed -> {
+                    binding.progressSOS.isVisible = false
+                    binding.tvSOSStatus.text = "Relayed / In Transit: ${state.messageId.take(8)}"
+                }
+                is MainViewModel.SosUiState.Delivered -> {
+                    binding.progressSOS.isVisible = false
+                    binding.tvSOSStatus.text = "Delivered: ${state.messageId.take(8)}"
+                    viewModel.checkAcknowledgement(state.messageId)
                 }
                 is MainViewModel.SosUiState.Failed -> {
                     binding.progressSOS.isVisible = false

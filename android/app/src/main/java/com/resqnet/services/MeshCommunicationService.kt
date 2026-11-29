@@ -44,6 +44,13 @@ class MeshCommunicationService : Service() {
 
         serviceScope.launch {
             while (isActive) {
+                if (!app.meshRepository.socketManager.hasConnectedPeers()) {
+                    android.util.Log.i(
+                        "ResQNet-MeshSOS",
+                        "TCP_RECOVERY_ATTEMPT: no connected TCP peers, requesting Wi-Fi Direct connection info"
+                    )
+                    app.meshRepository.wifiDirectManager.requestConnectionInfo()
+                }
                 app.meshRepository.dtnQueueManager.processRetryBatch()
                 if (app.connectivityMonitor.hasInternet.value) {
                     try {

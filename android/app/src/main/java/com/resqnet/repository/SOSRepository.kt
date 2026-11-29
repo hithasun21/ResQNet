@@ -39,6 +39,21 @@ class SOSRepository(
     fun observeSOSHistory(): Flow<List<com.resqnet.database.entities.SOSPacketEntity>> =
         sosDao.observeAll()
 
+    fun observeSOSById(messageId: String): Flow<com.resqnet.database.entities.SOSPacketEntity?> =
+        sosDao.observeById(messageId)
+
+    suspend fun markSentMeshIfPending(messageId: String) {
+        sosDao.markSentMeshIfPending(messageId)
+    }
+
+    suspend fun markAcknowledged(messageId: String) {
+        sosDao.markAcknowledged(messageId)
+    }
+
+    suspend fun markFailedIfUnacknowledged(messageId: String) {
+        sosDao.markFailedIfUnacknowledged(messageId)
+    }
+
     /**
      * Creates and persists an SOS packet, then enqueues it
      * for DTN / mesh transmission.
@@ -150,8 +165,9 @@ class SOSRepository(
         return try {
 
             val response = ApiClient.apiService.sendSOS(request)
+            val body = response.body()
 
-            if (response.isSuccessful) {
+            if (response.isSuccessful && body?.success == true) {
 
                 updateTransmissionStatus(
                     packet.messageId,
@@ -174,10 +190,16 @@ class SOSRepository(
 
             } else {
 
+                val reason = if (!response.isSuccessful) {
+                    "Cloud sync failed: HTTP ${response.code()}"
+                } else {
+                    "Cloud sync rejected: ${body?.message ?: "success=false"}"
+                }
+
                 logEvent(
                     packet.messageId,
                     "DROPPED",
-                    "Cloud sync failed: ${response.code()}",
+                    reason,
                     packet.hopCount
                 )
 

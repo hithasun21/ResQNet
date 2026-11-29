@@ -102,6 +102,15 @@ class ResQNetApplication : Application() {
             },
             cloudSync = { packet ->
                 sosRepository.syncToCloud(packet)
+            },
+            onMeshRelayed = { packet ->
+                sosRepository.markSentMeshIfPending(packet.messageId)
+            },
+            onCloudDelivered = { packet ->
+                meshRepositoryReference.handleCloudDeliveryConfirmed(packet)
+            },
+            onPacketExpired = { packet ->
+                sosRepository.markFailedIfUnacknowledged(packet.messageId)
             }
         )
 

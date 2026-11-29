@@ -13,6 +13,7 @@ import android.net.wifi.p2p.WifiP2pDeviceList
 import android.net.wifi.p2p.WifiP2pInfo
 import android.net.wifi.p2p.WifiP2pManager
 import android.os.Build
+import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import androidx.core.content.ContextCompat
@@ -42,6 +43,8 @@ class WifiDirectManager(
 
     companion object {
         private const val AUTO_CONNECT_DELAY_MS = 1_000L
+        private const val CONNECTION_INFO_RETRY_INTERVAL_MS = 1_500L
+        private const val CONNECTION_INFO_TIMEOUT_MS = 10_000L
     }
 
     private val manager: WifiP2pManager? =
@@ -80,6 +83,10 @@ class WifiDirectManager(
      */
     private var connectingPeerAddress: String? = null
 
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var connectionAttemptStartedAtMs: Long = 0L
+    private var connectionInfoRetryRunnable: Runnable? = null
+
     private val receiver =
         object : BroadcastReceiver() {
 
@@ -113,6 +120,7 @@ class WifiDirectManager(
                     }
 
                     WifiP2pManager.WIFI_P2P_CONNECTION_CHANGED_ACTION -> {
+                        Log.i("ResQNet-MeshSOS", "WIFI_P2P_CONNECTION_CHANGED_ACTION: requesting connection info")
                         requestConnectionInfo()
                     }
 
@@ -170,6 +178,9 @@ class WifiDirectManager(
         }
 
         discoverPeers()
+
+        Log.i("ResQNet-MeshSOS", "WifiDirectManager.start: requesting current Wi-Fi Direct connection info")
+        requestConnectionInfo()
     }
 
     /**
@@ -178,9 +189,11 @@ class WifiDirectManager(
     fun stop() {
 
         stopDiscovery()
+        cancelConnectionInfoRetries()
 
         connectionInProgress = false
         connectingPeerAddress = null
+        connectionAttemptStartedAtMs = 0L
 
         if (isRegistered) {
 
@@ -306,6 +319,23 @@ class WifiDirectManager(
                 }
 
                 /**
+                 * If an already CONNECTED peer is observed, ensure the current connection info
+                 * is requested rather than attempting to reconnect the peer.
+                 */
+                val connectedPeer =
+                    devices.firstOrNull { device ->
+                        device.status == WifiP2pDevice.CONNECTED
+                    }
+
+                if (connectedPeer != null) {
+                    Log.i(
+                        "ResQNet-MeshSOS",
+                        "requestPeers: found already CONNECTED peer ${connectedPeer.deviceName} (${connectedPeer.deviceAddress}), requesting connection info"
+                    )
+                    requestConnectionInfo()
+                }
+
+                /**
                  * Automatically connect to a discovered peer.
                  *
                  * Connect ONLY to peers in AVAILABLE state to avoid interrupting
@@ -345,6 +375,8 @@ class WifiDirectManager(
             device.status ==
             WifiP2pDevice.CONNECTED
         ) {
+            Log.i("ResQNet-MeshSOS", "connectToPeer: peer ${device.deviceAddress} is already CONNECTED, requesting connection info")
+            requestConnectionInfo()
             return
         }
 
@@ -358,8 +390,10 @@ class WifiDirectManager(
             return
         }
 
+        cancelConnectionInfoRetries()
         connectionInProgress = true
         connectingPeerAddress = peerAddress
+        connectionAttemptStartedAtMs = System.currentTimeMillis()
 
         val myDeviceId = DeviceIdProvider.getDeviceId(context)
         val config =
@@ -381,27 +415,31 @@ class WifiDirectManager(
                     override fun onSuccess() {
                         Log.i("ResQNet-MeshSOS", "connectToPeer: OS accepted connect to $peerAddress")
                         requestConnectionInfo()
+                        scheduleConnectionInfoRetry()
                     }
 
                     override fun onFailure(reason: Int) {
                         Log.w("ResQNet-MeshSOS", "connectToPeer: connect failed for $peerAddress, reason=$reason")
+                        cancelConnectionInfoRetries()
                         connectionInProgress = false
                         connectingPeerAddress = null
+                        connectionAttemptStartedAtMs = 0L
                     }
                 }
             )
 
         } catch (_: SecurityException) {
-
+            cancelConnectionInfoRetries()
             connectionInProgress = false
             connectingPeerAddress = null
+            connectionAttemptStartedAtMs = 0L
         }
     }
 
     /**
      * Requests current Wi-Fi Direct connection information.
      */
-    private fun requestConnectionInfo() {
+    fun requestConnectionInfo() {
 
         if (!hasRequiredPermission()) {
             return
@@ -426,23 +464,82 @@ class WifiDirectManager(
 
                         connectionInProgress = false
                         connectingPeerAddress = null
+                        connectionAttemptStartedAtMs = 0L
 
-                        /**
-                         * The Wi-Fi Direct group has actually formed.
-                         *
-                         * MeshRepository will now determine the
-                         * correct TCP peer address.
-                         */
-                        onConnectionInfo(info)
-                    } else {
-                        connectionInProgress = false
-                        connectingPeerAddress = null
+                        if (!info.isGroupOwner && info.groupOwnerAddress == null) {
+                            Log.w(
+                                "ResQNet-MeshSOS",
+                                "CONNECTION_INFO_RETRY_SCHEDULED: groupFormed=true but groupOwnerAddress is null (DHCP lag), retrying in ${CONNECTION_INFO_RETRY_INTERVAL_MS}ms"
+                            )
+                            scheduleConnectionInfoRetry()
+                        } else {
+                            cancelConnectionInfoRetries()
+                            /**
+                             * The Wi-Fi Direct group has actually formed.
+                             *
+                             * MeshRepository will now determine the
+                             * correct TCP peer address.
+                             */
+                            onConnectionInfo(info)
+                        }
+                    } else if (connectionInProgress) {
+                        val elapsedMs = System.currentTimeMillis() - connectionAttemptStartedAtMs
+                        if (elapsedMs >= CONNECTION_INFO_TIMEOUT_MS) {
+                            Log.w(
+                                "ResQNet-MeshSOS",
+                                "CONNECTION_INFO_RETRY_TIMEOUT: groupFormed=false after ${elapsedMs}ms for $connectingPeerAddress, resetting connectionInProgress"
+                            )
+                            cancelConnectionInfoRetries()
+                            connectionInProgress = false
+                            connectingPeerAddress = null
+                            connectionAttemptStartedAtMs = 0L
+                        } else {
+                            Log.d(
+                                "ResQNet-MeshSOS",
+                                "CONNECTION_INFO_RETRY_SCHEDULED: groupFormed=false while connecting to $connectingPeerAddress (${elapsedMs}ms elapsed), retrying in ${CONNECTION_INFO_RETRY_INTERVAL_MS}ms"
+                            )
+                            scheduleConnectionInfoRetry()
+                        }
                     }
                 }
             }
 
         } catch (_: SecurityException) {
         }
+    }
+
+    private fun scheduleConnectionInfoRetry() {
+        if (connectionInfoRetryRunnable != null) {
+            return
+        }
+
+        if (connectionInProgress) {
+            val elapsedMs = System.currentTimeMillis() - connectionAttemptStartedAtMs
+            if (elapsedMs >= CONNECTION_INFO_TIMEOUT_MS) {
+                Log.w(
+                    "ResQNet-MeshSOS",
+                    "CONNECTION_INFO_RETRY_TIMEOUT: group did not form within ${CONNECTION_INFO_TIMEOUT_MS}ms for $connectingPeerAddress"
+                )
+                connectionInProgress = false
+                connectingPeerAddress = null
+                connectionAttemptStartedAtMs = 0L
+                return
+            }
+        }
+
+        val runnable = Runnable {
+            connectionInfoRetryRunnable = null
+            requestConnectionInfo()
+        }
+        connectionInfoRetryRunnable = runnable
+        mainHandler.postDelayed(runnable, CONNECTION_INFO_RETRY_INTERVAL_MS)
+    }
+
+    private fun cancelConnectionInfoRetries() {
+        connectionInfoRetryRunnable?.let { runnable ->
+            mainHandler.removeCallbacks(runnable)
+        }
+        connectionInfoRetryRunnable = null
     }
 
     /**

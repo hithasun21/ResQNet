@@ -22,28 +22,44 @@ export default function MeshOverview() {
   const [error, setError] = useState("");
 
   useEffect(() => {
+    let cancelled = false;
+
     const fetchLivePackets = async () => {
       try {
         const response = await fetch(
-          `${getBackendUrl()}/live-packets`
+          `${getBackendUrl()}/live-packets`,
+          { cache: "no-store" }
         );
 
         if (!response.ok) {
-          throw new Error("Failed to fetch live packet statistics");
+          throw new Error(`Failed to fetch live packet statistics (HTTP ${response.status})`);
         }
 
         const data: LivePacketStats = await response.json();
 
-        setStats(data);
+        if (!cancelled) {
+          setStats(data);
+          setError("");
+        }
       } catch (err) {
         console.error("Live packet error:", err);
-        setError("Unable to load mesh network statistics.");
+        if (!cancelled) {
+          setStats(null);
+          setError("Unable to load mesh network statistics.");
+        }
       } finally {
-        setLoading(false);
+        if (!cancelled) {
+          setLoading(false);
+        }
       }
     };
 
     fetchLivePackets();
+    const interval = setInterval(fetchLivePackets, 15000);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
   }, []);
 
   if (loading) {

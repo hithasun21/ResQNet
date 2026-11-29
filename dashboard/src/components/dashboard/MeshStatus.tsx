@@ -13,6 +13,7 @@ interface PacketAnalytics {
 export default function MeshStatus() {
   const [analytics, setAnalytics] = useState<PacketAnalytics | null>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
 
   useEffect(() => {
     let cancelled = false;
@@ -22,14 +23,20 @@ export default function MeshStatus() {
         const res = await fetch(`${getBackendUrl()}/packet-analytics`, {
           cache: "no-store",
         });
-        if (res.ok) {
-          const data: PacketAnalytics = await res.json();
-          if (!cancelled) {
-            setAnalytics(data);
-          }
+        if (!res.ok) {
+          throw new Error(`Packet analytics API returned HTTP ${res.status}`);
+        }
+        const data: PacketAnalytics = await res.json();
+        if (!cancelled) {
+          setAnalytics(data);
+          setError("");
         }
       } catch (err) {
         console.error("MeshStatus fetch error:", err);
+        if (!cancelled) {
+          setAnalytics(null);
+          setError("Unable to load mesh delivery health from backend.");
+        }
       } finally {
         if (!cancelled) {
           setLoading(false);
@@ -47,6 +54,9 @@ export default function MeshStatus() {
 
   const deliveryHealthDisplay = () => {
     if (loading) return "...";
+    if (error) {
+      return <span className="text-red-600 font-medium">Unavailable</span>;
+    }
     if (!analytics || analytics.total_packets === 0) {
       return <span className="text-gray-400 font-medium">No traffic recorded</span>;
     }
@@ -66,6 +76,12 @@ export default function MeshStatus() {
       <h2 className="text-2xl font-bold mb-6">
         Mesh Network Status
       </h2>
+
+      {error && (
+        <div className="bg-red-50 border border-red-200 rounded-xl p-3 mb-4">
+          <p className="text-red-600 text-xs font-medium">{error}</p>
+        </div>
+      )}
 
       <div className="space-y-4">
         <div className="flex justify-between items-center">

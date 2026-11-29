@@ -38,15 +38,32 @@ export default function PacketHistoryPage() {
       if (analyticsRes.ok) {
         const aData: PacketAnalytics = await analyticsRes.json();
         setAnalytics(aData);
+      } else {
+        setAnalytics(null);
       }
 
       if (packetsRes.ok) {
         const pData: PacketRecord[] = await packetsRes.json();
         setPackets(pData);
+      } else {
+        setPackets([]);
       }
-      setError("");
+
+      if (!analyticsRes.ok || !packetsRes.ok) {
+        const failed = [
+          !analyticsRes.ok ? `packet-analytics HTTP ${analyticsRes.status}` : null,
+          !packetsRes.ok ? `packets HTTP ${packetsRes.status}` : null,
+        ]
+          .filter(Boolean)
+          .join(", ");
+        setError(`Unable to load packet history (${failed}).`);
+      } else {
+        setError("");
+      }
     } catch (err) {
       console.error("PacketHistory fetch error:", err);
+      setAnalytics(null);
+      setPackets([]);
       setError("Unable to load packet history from backend.");
     } finally {
       setLoading(false);

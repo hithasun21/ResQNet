@@ -26,15 +26,20 @@ export default function HistoryPage() {
     { title: "High Priority", value: "...", color: "text-orange-600" },
     { title: "Voice Distress", value: "...", color: "text-purple-600" },
   ]);
+  const [error, setError] = useState("");
 
   useEffect(() => {
+    let cancelled = false;
+
     const fetchSummary = async () => {
       try {
         const response = await fetch(`${getBackendUrl()}/alerts`, {
           cache: "no-store",
         });
 
-        if (!response.ok) return;
+        if (!response.ok) {
+          throw new Error(`Alerts API returned HTTP ${response.status}`);
+        }
 
         const data: (Alert & { voice_detected: boolean })[] = await response.json();
 
@@ -52,40 +57,51 @@ export default function HistoryPage() {
         ).length;
         const voice = data.filter((a) => a.voice_detected).length;
 
-        setSummary([
-          {
-            title: "Total Alerts",
-            value: total.toLocaleString(),
-            color: "text-blue-600",
-          },
-          {
-            title: "Critical Alerts",
-            value: critical.toLocaleString(),
-            color: "text-red-600",
-          },
-          {
-            title: "High Priority",
-            value: high.toLocaleString(),
-            color: "text-orange-600",
-          },
-          {
-            title: "Voice Distress",
-            value: voice.toLocaleString(),
-            color: "text-purple-600",
-          },
-        ]);
+        if (!cancelled) {
+          setSummary([
+            {
+              title: "Total Alerts",
+              value: total.toLocaleString(),
+              color: "text-blue-600",
+            },
+            {
+              title: "Critical Alerts",
+              value: critical.toLocaleString(),
+              color: "text-red-600",
+            },
+            {
+              title: "High Priority",
+              value: high.toLocaleString(),
+              color: "text-orange-600",
+            },
+            {
+              title: "Voice Distress",
+              value: voice.toLocaleString(),
+              color: "text-purple-600",
+            },
+          ]);
+          setError("");
+        }
       } catch (err) {
         console.error("History summary fetch error:", err);
-        setSummary([
-          { title: "Total Alerts", value: "—", color: "text-blue-600" },
-          { title: "Critical Alerts", value: "—", color: "text-red-600" },
-          { title: "High Priority", value: "—", color: "text-orange-600" },
-          { title: "Voice Distress", value: "—", color: "text-purple-600" },
-        ]);
+        if (!cancelled) {
+          setSummary([
+            { title: "Total Alerts", value: "—", color: "text-blue-600" },
+            { title: "Critical Alerts", value: "—", color: "text-red-600" },
+            { title: "High Priority", value: "—", color: "text-orange-600" },
+            { title: "Voice Distress", value: "—", color: "text-purple-600" },
+          ]);
+          setError("Unable to load alert summary from backend.");
+        }
       }
     };
 
     fetchSummary();
+    const interval = setInterval(fetchSummary, 15000);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
   }, []);
 
   return (
@@ -102,6 +118,12 @@ export default function HistoryPage() {
             Review previous emergency alerts and their current status.
           </p>
         </div>
+
+        {error && (
+          <div className="bg-red-50 border border-red-200 rounded-xl p-4">
+            <p className="text-red-600 text-sm font-medium">{error}</p>
+          </div>
+        )}
 
         {/* Summary */}
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-6">

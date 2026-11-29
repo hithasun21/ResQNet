@@ -7,6 +7,7 @@ import com.resqnet.mesh.MeshForwardingEngine
 import com.resqnet.mesh.MeshSocketManager
 import com.resqnet.models.MeshPacket
 import com.resqnet.models.PacketPriority
+import com.resqnet.models.PacketType
 import com.squareup.moshi.Moshi
 import kotlinx.coroutines.flow.Flow
 
@@ -24,7 +25,10 @@ class DtnQueueManager(
     private val forwardingEngine: MeshForwardingEngine,
     private val socketManager: MeshSocketManager,
     private val hasInternet: () -> Boolean = { false },
-    private val cloudSync: suspend (MeshPacket) -> Boolean = { false }
+    private val cloudSync: suspend (MeshPacket) -> Boolean = { false },
+    private val onMeshRelayed: suspend (MeshPacket) -> Unit = {},
+    private val onCloudDelivered: suspend (MeshPacket) -> Unit = {},
+    private val onPacketExpired: suspend (MeshPacket) -> Unit = {}
 ) {
 
     private val moshi: Moshi = ApiClient.moshiInstance
@@ -37,13 +41,19 @@ class DtnQueueManager(
 
         val priority = PacketPriority.fromLevel(packet.priority)
         val now = System.currentTimeMillis()
+        val expiry = now + forwardingEngine.packetExpiryMs(priority)
+
+        android.util.Log.i(
+            "ResQNet-MeshSOS",
+            "DTN_ENQUEUED: packet ${packet.messageId} (priority=${packet.priority}, ttl=${packet.ttl}, expires in ${expiry - now}ms)"
+        )
 
         pendingQueueDao.enqueue(
             PendingQueueEntity(
                 messageId = packet.messageId,
                 packetJson = packetAdapter.toJson(packet),
                 priority = packet.priority,
-                expiresAt = now + forwardingEngine.packetExpiryMs(priority),
+                expiresAt = expiry,
                 nextRetryAt = now
             )
         )
@@ -100,7 +110,7 @@ class DtnQueueManager(
              * When internet returns after an SOS was queued, the queued
              * packet is now sent directly to FastAPI.
              */
-            if (hasInternet()) {
+            if (packet.packetType == PacketType.SOS_ALERT.name && hasInternet()) {
 
                 val cloudSuccess = try {
                     cloudSync(packet)
@@ -110,9 +120,15 @@ class DtnQueueManager(
 
                 if (cloudSuccess) {
 
+                    android.util.Log.i(
+                        "ResQNet-MeshSOS",
+                        "DTN_DELIVERED: packet ${entry.messageId} marked DELIVERED via cloud"
+                    )
+
                     pendingQueueDao.markDelivered(
                         entry.messageId
                     )
+                    onCloudDelivered(packet)
 
                     sent++
                     continue
@@ -135,9 +151,17 @@ class DtnQueueManager(
 
             if (meshSuccess) {
 
+                android.util.Log.i(
+                    "ResQNet-MeshSOS",
+                    "DTN_DELIVERED: packet ${entry.messageId} marked DELIVERED via mesh broadcast"
+                )
+
                 pendingQueueDao.markDelivered(
                     entry.messageId
                 )
+                if (packet.packetType == PacketType.SOS_ALERT.name) {
+                    onMeshRelayed(packet)
+                }
 
                 sent++
 
@@ -152,18 +176,28 @@ class DtnQueueManager(
                 val priority =
                     PacketPriority.fromLevel(entry.priority)
 
-                val nextRetry =
-                    now + forwardingEngine.retryIntervalMs(
-                        priority,
-                        entry.retryCount + 1
-                    )
+                val interval = forwardingEngine.retryIntervalMs(
+                    priority,
+                    entry.retryCount + 1
+                )
 
+                // Cap nextRetry to expiry
+                val nextRetry = minOf(now + interval, entry.expiresAt)
+
+                // Do not mark FAILED based solely on maxRetries.
+                // Keep as QUEUED as long as the packet has not expired (now < entry.expiresAt),
+                // ensuring physical Wi-Fi Direct connection delay does not purge active SOS packets.
                 val status =
-                    if (entry.retryCount + 1 >= entry.maxRetries) {
-                        "FAILED"
+                    if (now >= entry.expiresAt) {
+                        "EXPIRED"
                     } else {
                         "QUEUED"
                     }
+
+                android.util.Log.i(
+                    "ResQNet-MeshSOS",
+                    "DTN_RETRY: packet ${entry.messageId} attempt #${entry.retryCount + 1}, status=$status, next retry in ${nextRetry - now}ms"
+                )
 
                 pendingQueueDao.updateRetry(
                     entry.messageId,
@@ -171,6 +205,9 @@ class DtnQueueManager(
                     nextRetry,
                     status
                 )
+                if (status == "EXPIRED" && packet.packetType == PacketType.SOS_ALERT.name) {
+                    onPacketExpired(packet)
+                }
             }
         }
 

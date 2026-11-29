@@ -55,6 +55,9 @@ class MeshSocketManager(
     private val peers =
         ConcurrentHashMap<String, Socket>()
 
+    private val connectingHosts =
+        ConcurrentHashMap.newKeySet<String>()
+
     private var serverSocket: ServerSocket? = null
 
     private var serverJob: Job? = null
@@ -77,12 +80,13 @@ class MeshSocketManager(
 
                 try {
                     if (serverSocket == null || serverSocket!!.isClosed) {
+                        Log.i("ResQNet-MeshSOS", "TCP_SERVER_START: binding to port $SOCKET_PORT")
                         serverSocket = ServerSocket().apply {
                             reuseAddress = true
                             bind(java.net.InetSocketAddress(SOCKET_PORT))
                         }
                     }
-                    Log.i("ResQNet-MeshSOS", "TCP ServerSocket listening on port $SOCKET_PORT")
+                    Log.i("ResQNet-MeshSOS", "TCP_SERVER_LISTENING: listening on port $SOCKET_PORT")
 
                     while (isActive) {
 
@@ -91,7 +95,7 @@ class MeshSocketManager(
                                 ?: break
 
                         val remoteHost = socket.inetAddress.hostAddress ?: "unknown"
-                        Log.i("ResQNet-MeshSOS", "Accepted incoming peer socket from $remoteHost")
+                        Log.i("ResQNet-MeshSOS", "TCP_PEER_ACCEPTED: Accepted incoming peer socket from $remoteHost")
                         handleIncomingConnection(socket)
                     }
 
@@ -133,8 +137,14 @@ class MeshSocketManager(
                 socket.inetAddress.hostAddress
                     ?: "unknown"
 
+            if (peerHost == "127.0.0.1" || peerHost == "localhost" || peerHost == "unknown") {
+                Log.d("ResQNet-MeshSOS", "handleIncomingConnection: rejected loopback/unknown peer $peerHost")
+                try { socket.close() } catch (_: Exception) {}
+                return@launch
+            }
+
             peers[peerHost] = socket
-            Log.i("ResQNet-MeshSOS", "handleIncomingConnection: peer $peerHost registered. Total peers: ${peers.size}")
+            Log.i("ResQNet-MeshSOS", "TCP_PEER_REGISTERED: handleIncomingConnection: peer $peerHost registered. Total peers: ${peers.size}")
             onPeerConnected?.invoke(peerHost)
 
             try {
@@ -168,7 +178,7 @@ class MeshSocketManager(
                     if (packet != null) {
                         Log.i(
                             "ResQNet-MeshSOS",
-                            "Packet received from $peerHost: id=${packet.messageId}, type=${packet.packetType}, hop=${packet.hopCount}, origin=${packet.originDeviceId}"
+                            "INCOMING_PACKET_RECEIVED: from $peerHost: id=${packet.messageId}, type=${packet.packetType}, hop=${packet.hopCount}, origin=${packet.originDeviceId}"
                         )
 
                         onPacketReceived(
@@ -204,58 +214,75 @@ class MeshSocketManager(
         connectToHost(host)
     }
 
+    fun hasConnectedPeers(): Boolean =
+        peers.any { (host, socket) ->
+            host != "127.0.0.1" &&
+                host != "localhost" &&
+                socket.isConnected &&
+                !socket.isClosed
+        }
+
     fun connectToHost(host: String) {
         if (host.isBlank() || host == "127.0.0.1" || host == "localhost") {
             return
         }
 
+        if (!connectingHosts.add(host)) {
+            Log.d("ResQNet-MeshSOS", "connectToHost: connection attempt already in progress for $host")
+            return
+        }
+
         scope.launch {
+            try {
+                val existing =
+                    peers[host]
 
-            val existing =
-                peers[host]
+                if (
+                    existing != null &&
+                    existing.isConnected &&
+                    !existing.isClosed
+                ) {
+                    Log.d("ResQNet-MeshSOS", "connectToHost: already connected to $host")
+                    return@launch
+                }
 
-            if (
-                existing != null &&
-                existing.isConnected &&
-                !existing.isClosed
-            ) {
-                Log.d("ResQNet-MeshSOS", "connectToHost: already connected to $host")
-                return@launch
-            }
+                // Retry loop with backoff: handles DHCP assignment lag on Wi-Fi Direct
+                for (attempt in 1..5) {
+                    if (!isActive) break
 
-            // Retry loop with backoff: handles DHCP assignment lag on Wi-Fi Direct
-            for (attempt in 1..5) {
-                if (!isActive) break
+                    try {
+                        Log.d("ResQNet-MeshSOS", "TCP_CLIENT_CONNECT_ATTEMPT: Connecting to Group Owner $host:$SOCKET_PORT (attempt $attempt/5)...")
+                        val socket = Socket()
+                        socket.tcpNoDelay = true
+                        socket.connect(
+                            java.net.InetSocketAddress(
+                                host,
+                                SOCKET_PORT
+                            ),
+                            3000
+                        )
 
-                try {
-                    Log.d("ResQNet-MeshSOS", "Connecting to Group Owner $host:$SOCKET_PORT (attempt $attempt/5)...")
-                    val socket = Socket()
-                    socket.tcpNoDelay = true
-                    socket.connect(
-                        java.net.InetSocketAddress(
-                            host,
-                            SOCKET_PORT
-                        ),
-                        3000
-                    )
+                        peers[host] = socket
+                        Log.i("ResQNet-MeshSOS", "TCP_CLIENT_CONNECTED: Successfully connected to Group Owner $host:$SOCKET_PORT")
+                        Log.i("ResQNet-MeshSOS", "TCP_PEER_REGISTERED: peer $host registered. Total peers: ${peers.size}")
+                        onPeerConnected?.invoke(host)
 
-                    peers[host] = socket
-                    Log.i("ResQNet-MeshSOS", "Successfully connected to Group Owner $host:$SOCKET_PORT")
-                    onPeerConnected?.invoke(host)
+                        listenToPeer(
+                            socket,
+                            host
+                        )
+                        break
 
-                    listenToPeer(
-                        socket,
-                        host
-                    )
-                    break
-
-                } catch (e: Exception) {
-                    Log.w("ResQNet-MeshSOS", "connectToHost attempt $attempt failed to $host: ${e.message}")
-                    peers.remove(host)
-                    if (attempt < 5) {
-                        delay(1000)
+                    } catch (e: Exception) {
+                        Log.w("ResQNet-MeshSOS", "connectToHost attempt $attempt failed to $host: ${e.message}")
+                        peers.remove(host)
+                        if (attempt < 5) {
+                            delay(1000)
+                        }
                     }
                 }
+            } finally {
+                connectingHosts.remove(host)
             }
         }
     }
@@ -301,7 +328,7 @@ class MeshSocketManager(
                     if (packet != null) {
                         Log.i(
                             "ResQNet-MeshSOS",
-                            "Packet received from $peerHost: id=${packet.messageId}, type=${packet.packetType}, hop=${packet.hopCount}, origin=${packet.originDeviceId}"
+                            "INCOMING_PACKET_RECEIVED: from $peerHost: id=${packet.messageId}, type=${packet.packetType}, hop=${packet.hopCount}, origin=${packet.originDeviceId}"
                         )
 
                         onPacketReceived(
@@ -363,6 +390,11 @@ class MeshSocketManager(
                     continue
                 }
 
+                Log.i(
+                    "ResQNet-MeshSOS",
+                    "SOS_PACKET_SEND_ATTEMPT: sending id=${packet.messageId} to $host (hop=${packet.hopCount}, ttl=${packet.ttl})"
+                )
+
                 val writer =
                     PrintWriter(
                         OutputStreamWriter(
@@ -375,15 +407,19 @@ class MeshSocketManager(
                 writer.println(json)
                 writer.flush()
 
-                Log.i(
-                    "ResQNet-MeshSOS",
-                    "broadcastPacket SUCCESS to $host: id=${packet.messageId}, hop=${packet.hopCount}, ttl=${packet.ttl}, route=${packet.routePath}"
-                )
-
-                sentSuccessfully = true
+                if (writer.checkError()) {
+                    Log.w("ResQNet-MeshSOS", "SOS_PACKET_SEND_FAILED: PrintWriter checkError() reported error writing to $host")
+                    disconnectedPeers.add(host)
+                } else {
+                    Log.i(
+                        "ResQNet-MeshSOS",
+                        "SOS_PACKET_SEND_SUCCESS: broadcastPacket SUCCESS to $host: id=${packet.messageId}, hop=${packet.hopCount}, ttl=${packet.ttl}, route=${packet.routePath}"
+                    )
+                    sentSuccessfully = true
+                }
 
             } catch (e: Exception) {
-                Log.w("ResQNet-MeshSOS", "broadcastPacket FAILED to $host: ${e.message}")
+                Log.w("ResQNet-MeshSOS", "SOS_PACKET_SEND_FAILED: broadcastPacket FAILED to $host: ${e.message}")
                 disconnectedPeers.add(host)
             }
         }
