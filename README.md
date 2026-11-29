@@ -201,7 +201,7 @@ The following instructions provide a general setup outline. Update repository-sp
 
 ```bash
 git clone <YOUR_GITHUB_REPOSITORY_URL>
-cd <YOUR_PROJECT_DIRECTORY>
+cd <ResQNet>
 ```
 
 ### Backend Setup
@@ -209,7 +209,7 @@ cd <YOUR_PROJECT_DIRECTORY>
 Navigate to the backend directory:
 
 ```bash
-cd <BACKEND_DIRECTORY>
+cd <backend>
 ```
 
 Create and activate a Python virtual environment:
@@ -247,7 +247,7 @@ http://localhost:8000/docs
 Navigate to the dashboard directory:
 
 ```bash
-cd <DASHBOARD_DIRECTORY>
+cd <dashboard>
 ```
 
 Install dependencies:
@@ -320,9 +320,9 @@ ResQNet is developed as a collaborative final-year engineering project.
 
 | Member | Responsibility |
 |---|---|
-| Team Lead | Android application and mesh communication |
-| Member 2 | Backend development and AI integration |
-| Member 3 | Web dashboard development |
+| Hitha Sundar | Android application and mesh communication |
+| Huma Anjum | Backend development and AI integration |
+| Karan Vivek & Roshan Kumar | Web dashboard development |
 
 ## 12. Contributing
 
