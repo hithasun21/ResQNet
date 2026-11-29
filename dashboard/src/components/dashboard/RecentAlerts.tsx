@@ -131,6 +131,20 @@ function formatRank(rank: unknown): string {
   return "—";
 }
 
+function formatTimestamp(ts?: number | null): string {
+  if (ts === undefined || ts === null || !Number.isFinite(ts)) return "N/A";
+  const tsMs = ts > 1e11 ? ts : ts * 1000;
+  const d = new Date(tsMs);
+  return Number.isNaN(d.getTime())
+    ? "N/A"
+    : d.toLocaleString([], {
+        month: "short",
+        day: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+      });
+}
+
 // ml_agreement is informational only and never affects sorting or rank.
 function mlAgreementLabel(agreement?: string): string | null {
   switch ((agreement || "").toLowerCase()) {
@@ -165,10 +179,7 @@ export default function RecentAlerts() {
 
     const fetchAlerts = async () => {
       try {
-        setLoading(true);
-        setError("");
-
-        // Default ordering is unchanged; triage ordering is only requested
+        // Default ordering is newest-first; triage ordering is only requested
         // explicitly via the backend ?sort=triage endpoint (no client-side
         // re-ranking — the displayed order is exactly the backend order).
         let response = await fetch(alertsUrl(sortMode), {
@@ -190,16 +201,20 @@ export default function RecentAlerts() {
         }
 
         const data: Alert[] = await response.json();
-
-        console.log("SOS alerts received by dashboard:", data);
+        const ordered =
+          sortMode === "default"
+            ? [...data].sort((a, b) => (b.timestamp ?? 0) - (a.timestamp ?? 0))
+            : data;
 
         if (!cancelled) {
-          setAlerts(data);
+          setAlerts(ordered);
+          setError("");
         }
       } catch (err) {
         console.error("Recent alerts error:", err);
 
         if (!cancelled) {
+          setAlerts([]);
           setError("Unable to load recent SOS alerts.");
         }
       } finally {
@@ -297,6 +312,10 @@ export default function RecentAlerts() {
 
                 <th className="text-left py-3">
                   Severity &amp; Nearest Rescue
+                </th>
+
+                <th className="text-left py-3">
+                  Timestamp
                 </th>
 
                 <th className="text-left py-3">
@@ -437,6 +456,10 @@ export default function RecentAlerts() {
                       ) : (
                         <span className="text-xs text-gray-400">Not available</span>
                       )}
+                    </td>
+
+                    <td className="text-xs text-gray-600 whitespace-nowrap">
+                      {formatTimestamp(alert.timestamp)}
                     </td>
 
                     <td className="text-green-600 font-medium text-xs">

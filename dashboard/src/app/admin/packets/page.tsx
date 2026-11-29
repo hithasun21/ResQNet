@@ -164,10 +164,11 @@ export default function PacketHistoryPage() {
 
                 <tbody className="divide-y divide-gray-100">
                   {packets.map((packet) => {
+                    const statusUpper = (packet.status || "UNKNOWN").toUpperCase();
                     const isDelivered =
-                      packet.status.toUpperCase() === "SUCCESS" ||
-                      packet.status.toUpperCase() === "DELIVERED" ||
-                      packet.status.toUpperCase() === "SENT";
+                      statusUpper === "SUCCESS" ||
+                      statusUpper === "DELIVERED" ||
+                      statusUpper === "SENT";
 
                     return (
                       <tr key={packet.id} className="hover:bg-slate-50">
@@ -180,7 +181,7 @@ export default function PacketHistoryPage() {
                             className={`px-3 py-1 rounded-full text-xs font-semibold ${
                               isDelivered
                                 ? "bg-green-100 text-green-700"
-                                : packet.status.toUpperCase() === "DROPPED"
+                                : statusUpper === "DROPPED"
                                 ? "bg-red-100 text-red-700"
                                 : "bg-gray-100 text-gray-700"
                             }`}
@@ -198,7 +199,9 @@ export default function PacketHistoryPage() {
                         </td>
 
                         <td className="px-6 py-4 text-sm text-gray-600">
-                          {packet.delivery_time ? `${packet.delivery_time} ms` : "Not measured"}
+                          {packet.delivery_time !== null && packet.delivery_time !== undefined
+                            ? `${packet.delivery_time} ms`
+                            : "Not measured"}
                         </td>
                       </tr>
                     );

@@ -1,8 +1,9 @@
+import time
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 from typing import Optional
 from database.db import SessionLocal
-from database.models import PacketMetrics
+from database.models import PacketMetrics, DeviceTelemetry
 
 router = APIRouter()
 
@@ -72,6 +73,32 @@ def upload_analytics(
                 )
             )
 
+        now_ms = int(time.time() * 1000)
+        stats = data.mesh_stats
+        existing_tel = (
+            db.query(DeviceTelemetry)
+            .filter(DeviceTelemetry.device_id == data.device_id)
+            .first()
+        )
+        if existing_tel is None:
+            db.add(
+                DeviceTelemetry(
+                    device_id=data.device_id,
+                    peer_count=stats.peer_count if stats else 0,
+                    packets_sent=stats.packets_sent if stats else 0,
+                    packets_dropped=stats.packets_dropped if stats else 0,
+                    avg_reliability=stats.avg_reliability if stats else 0.0,
+                    last_sync_timestamp=now_ms,
+                )
+            )
+        else:
+            if stats is not None:
+                existing_tel.peer_count = stats.peer_count
+                existing_tel.packets_sent = stats.packets_sent
+                existing_tel.packets_dropped = stats.packets_dropped
+                existing_tel.avg_reliability = stats.avg_reliability
+            existing_tel.last_sync_timestamp = now_ms
+
         db.commit()
 
         return {
@@ -123,6 +150,44 @@ def packet_analytics():
             "dropped_packets": dropped_packets,
             "packet_delivery_ratio": delivery_ratio,
             "packet_drop_ratio": drop_ratio
+        }
+    finally:
+        db.close()
+
+
+@router.get("/network-status")
+def get_network_status():
+    """
+    Return genuine device telemetry persisted from POST /uploadAnalytics.
+    Never infers connectivity from SOS packets or invents peer counts.
+    """
+    db = SessionLocal()
+    try:
+        devices = (
+            db.query(DeviceTelemetry)
+            .order_by(DeviceTelemetry.last_sync_timestamp.desc())
+            .all()
+        )
+
+        last_sync = devices[0].last_sync_timestamp if devices else None
+        total_reported_peers = sum(d.peer_count for d in devices)
+
+        return {
+            "backend_online": True,
+            "last_sync_timestamp": last_sync,
+            "device_count": len(devices),
+            "total_reported_peers": total_reported_peers,
+            "reported_devices": [
+                {
+                    "device_id": d.device_id,
+                    "peer_count": d.peer_count,
+                    "packets_sent": d.packets_sent,
+                    "packets_dropped": d.packets_dropped,
+                    "avg_reliability": d.avg_reliability,
+                    "last_sync_timestamp": d.last_sync_timestamp,
+                }
+                for d in devices
+            ],
         }
     finally:
         db.close()

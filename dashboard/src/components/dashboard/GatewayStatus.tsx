@@ -3,9 +3,52 @@
 import { useEffect, useState } from "react";
 import { getBackendUrl } from "@/lib/api";
 
+interface ReportedDevice {
+  device_id: string;
+  peer_count: number;
+  packets_sent: number;
+  packets_dropped: number;
+  avg_reliability: number;
+  last_sync_timestamp: number;
+}
+
+interface NetworkStatusResponse {
+  backend_online: boolean;
+  last_sync_timestamp: number | null;
+  device_count: number;
+  total_reported_peers: number;
+  reported_devices: ReportedDevice[];
+}
+
+function formatSyncTimestamp(ts: number | null): string {
+  if (ts === null || !Number.isFinite(ts)) return "None recorded";
+  const tsMs = ts > 1e11 ? ts : ts * 1000;
+  const diffMs = Date.now() - tsMs;
+
+  if (diffMs < 60_000 && diffMs >= 0) {
+    return "Just now";
+  }
+  if (diffMs < 3600_000 && diffMs >= 0) {
+    return `${Math.floor(diffMs / 60_000)} min ago`;
+  }
+  if (diffMs < 86400_000 && diffMs >= 0) {
+    return `${Math.floor(diffMs / 3600_000)}h ago`;
+  }
+  const d = new Date(tsMs);
+  return Number.isNaN(d.getTime())
+    ? "None recorded"
+    : d.toLocaleString([], {
+        month: "short",
+        day: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+      });
+}
+
 export default function GatewayStatus() {
   const [isOnline, setIsOnline] = useState<boolean | null>(null);
-  const [lastSyncText, setLastSyncText] = useState<string>("Loading...");
+  const [networkStatus, setNetworkStatus] = useState<NetworkStatusResponse | null>(null);
+  const [error, setError] = useState("");
 
   useEffect(() => {
     let cancelled = false;
@@ -13,54 +56,28 @@ export default function GatewayStatus() {
     const checkGateway = async () => {
       const backendUrl = getBackendUrl();
 
-      // Check genuine cloud connection / backend reachability
       try {
-        const res = await fetch(`${backendUrl}/`, { cache: "no-store" });
-        if (!cancelled) {
-          setIsOnline(res.ok);
+        const res = await fetch(`${backendUrl}/network-status`, {
+          cache: "no-store",
+        });
+
+        if (!res.ok) {
+          throw new Error(`Network status API returned HTTP ${res.status}`);
         }
-      } catch {
+
+        const data: NetworkStatusResponse = await res.json();
+        if (!cancelled) {
+          setIsOnline(true);
+          setNetworkStatus(data);
+          setError("");
+        }
+      } catch (err) {
+        console.error("GatewayStatus fetch error:", err);
         if (!cancelled) {
           setIsOnline(false);
+          setNetworkStatus(null);
+          setError("Unable to reach backend network status endpoint.");
         }
-      }
-
-      // Query most recent genuine backend ingestion timestamp
-      try {
-        const alertsRes = await fetch(`${backendUrl}/alerts`, { cache: "no-store" });
-        if (alertsRes.ok) {
-          const alerts: Array<{ timestamp: number }> = await alertsRes.json();
-          if (!cancelled) {
-            if (alerts.length > 0) {
-              const maxTs = Math.max(...alerts.map((a) => a.timestamp));
-              const tsMs = maxTs > 1e11 ? maxTs : maxTs * 1000;
-              const diffMs = Date.now() - tsMs;
-
-              if (diffMs < 60_000 && diffMs >= 0) {
-                setLastSyncText("Just now");
-              } else if (diffMs < 3600_000 && diffMs >= 0) {
-                const mins = Math.floor(diffMs / 60_000);
-                setLastSyncText(`${mins} min ago`);
-              } else if (diffMs < 86400_000 && diffMs >= 0) {
-                const hrs = Math.floor(diffMs / 3600_000);
-                setLastSyncText(`${hrs}h ago`);
-              } else {
-                const d = new Date(tsMs);
-                setLastSyncText(
-                  d.toLocaleDateString([], { month: "short", day: "numeric" }) +
-                    " " +
-                    d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
-                );
-              }
-            } else {
-              setLastSyncText("None recorded");
-            }
-          }
-        } else {
-          if (!cancelled) setLastSyncText("Not available");
-        }
-      } catch {
-        if (!cancelled) setLastSyncText("Not available");
       }
     };
 
@@ -72,15 +89,26 @@ export default function GatewayStatus() {
     };
   }, []);
 
+  const latestDevice =
+    networkStatus && networkStatus.reported_devices.length > 0
+      ? networkStatus.reported_devices[0]
+      : null;
+
   return (
     <div className="bg-white rounded-2xl shadow p-6">
       <h2 className="text-2xl font-bold mb-6">
         Gateway Status
       </h2>
 
+      {error && (
+        <div className="bg-red-50 border border-red-200 rounded-xl p-3 mb-4">
+          <p className="text-red-600 text-xs font-medium">{error}</p>
+        </div>
+      )}
+
       <div className="space-y-5">
         <div className="flex justify-between items-center">
-          <span>Cloud Connected</span>
+          <span>Backend API</span>
           {isOnline === null ? (
             <span className="text-gray-400 font-medium">Checking...</span>
           ) : isOnline ? (
@@ -98,19 +126,33 @@ export default function GatewayStatus() {
         </div>
 
         <div className="flex justify-between items-center">
-          <span>Last Sync</span>
+          <span>Last Analytics Sync</span>
           <span className="font-semibold text-gray-700">
-            {lastSyncText}
+            {isOnline === null
+              ? "Loading..."
+              : error
+              ? "Unavailable"
+              : formatSyncTimestamp(networkStatus?.last_sync_timestamp ?? null)}
           </span>
         </div>
 
         <div className="flex justify-between items-center">
-          <span>Gateway ID</span>
-          <span className="text-gray-400 font-medium">
-            Not registered
-          </span>
+          <span>Latest Reporting Device</span>
+          {isOnline === null ? (
+            <span className="text-gray-400 font-medium">Loading...</span>
+          ) : error ? (
+            <span className="text-red-600 font-medium">Unavailable</span>
+          ) : latestDevice ? (
+            <span className="font-mono text-xs text-gray-700" title={latestDevice.device_id}>
+              {latestDevice.device_id.slice(0, 12)}
+            </span>
+          ) : (
+            <span className="text-gray-400 font-medium">
+              None reported
+            </span>
+          )}
         </div>
       </div>
     </div>
   );
-}
+}

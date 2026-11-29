@@ -8,79 +8,54 @@ import {
   ArrowLeft,
   History,
   RefreshCw,
-  MapPin,
-  Clock,
-  Mic,
 } from "lucide-react";
 
-interface AlertLocation {
-  latitude?: number | null;
-  longitude?: number | null;
+interface PacketRecord {
+  id: number;
+  packet_id: string | null;
+  status: string | null;
+  hop_count: number | null;
+  ttl: number | null;
+  delivery_time: number | null;
 }
 
-interface AlertRecord {
-  message_id: string;
-  priority?: number;
-  timestamp?: number;
-  voice_detected?: boolean;
-  latitude?: number | null;
-  longitude?: number | null;
-  location?: AlertLocation | null;
-  disaster_type?: string;
-  context?: {
-    risk_level?: string;
-  };
-}
-
-function riskChip(level?: string) {
-  const base = "px-2.5 py-0.5 rounded-full text-xs font-semibold";
-  if (!level) return <span className={`${base} bg-gray-100 text-gray-500`}>—</span>;
-  const up = level.toUpperCase();
-  if (up === "CRITICAL") return <span className={`${base} bg-red-100 text-red-700`}>{level}</span>;
-  if (up === "HIGH") return <span className={`${base} bg-orange-100 text-orange-700`}>{level}</span>;
-  if (up === "MEDIUM") return <span className={`${base} bg-yellow-100 text-yellow-700`}>{level}</span>;
-  return <span className={`${base} bg-green-100 text-green-700`}>{level}</span>;
-}
-
-function fmtTime(ts?: number | null) {
-  if (ts === undefined || ts === null || !Number.isFinite(ts)) return "N/A";
-  const tsMs = ts > 1e11 ? ts : ts * 1000;
-  const d = new Date(tsMs);
-  return isNaN(d.getTime()) ? "N/A" : d.toLocaleString("en-IN", { hour12: false });
-}
-
-function formatCoordinates(alert: AlertRecord): string {
-  const lat = alert.location?.latitude ?? alert.latitude;
-  const lon = alert.location?.longitude ?? alert.longitude;
-
-  if (
-    typeof lat === "number" &&
-    typeof lon === "number" &&
-    Number.isFinite(lat) &&
-    Number.isFinite(lon)
-  ) {
-    return `${lat.toFixed(4)}, ${lon.toFixed(4)}`;
+function statusChip(status?: string | null) {
+  if (!status) {
+    return (
+      <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-gray-100 text-gray-500">
+        UNKNOWN
+      </span>
+    );
   }
-  return "N/A";
+  const up = status.toUpperCase();
+  const base = "px-2.5 py-0.5 rounded-full text-xs font-semibold";
+  if (up === "SUCCESS" || up === "DELIVERED" || up === "SENT" || up === "ACK_SENT")
+    return <span className={`${base} bg-green-100 text-green-700`}>{status}</span>;
+  if (up === "DROPPED" || up === "EXPIRED" || up === "FAILED")
+    return <span className={`${base} bg-red-100 text-red-700`}>{status}</span>;
+  if (up === "RELAYED" || up === "RECEIVED" || up === "CREATED")
+    return <span className={`${base} bg-blue-100 text-blue-700`}>{status}</span>;
+  return <span className={`${base} bg-gray-100 text-gray-600`}>{status}</span>;
 }
 
 export default function PacketHistoryViewPage() {
-  const [alerts, setAlerts] = useState<AlertRecord[]>([]);
+  const [packets, setPackets] = useState<PacketRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [refreshing, setRefreshing] = useState(false);
 
-  const fetchAlerts = useCallback(async () => {
+  const fetchPackets = useCallback(async () => {
     try {
-      const res = await fetch(`${getBackendUrl()}/alerts`, {
+      const res = await fetch(`${getBackendUrl()}/packets?limit=50`, {
         cache: "no-store",
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data: AlertRecord[] = await res.json();
-      setAlerts(data.slice(0, 50));
+      const data: PacketRecord[] = await res.json();
+      setPackets(data);
       setError("");
     } catch (e) {
-      setError("Unable to load SOS history from backend.");
+      setPackets([]);
+      setError("Unable to load packet history from backend.");
       console.error("PacketHistory fetch:", e);
     } finally {
       setLoading(false);
@@ -89,14 +64,14 @@ export default function PacketHistoryViewPage() {
   }, []);
 
   useEffect(() => {
-    fetchAlerts();
-    const iv = setInterval(fetchAlerts, 5000);
+    fetchPackets();
+    const iv = setInterval(fetchPackets, 10000);
     return () => clearInterval(iv);
-  }, [fetchAlerts]);
+  }, [fetchPackets]);
 
   const handleManualRefresh = () => {
     setRefreshing(true);
-    fetchAlerts();
+    fetchPackets();
   };
 
   return (
@@ -124,7 +99,7 @@ export default function PacketHistoryViewPage() {
                 Packet History
               </h1>
               <p className="text-gray-500 mt-1">
-                Emergency SOS alert packets recorded from Android handsets (<code className="text-xs bg-gray-100 px-1.5 py-0.5 rounded font-mono">GET /alerts</code>).
+                Recent packet transmission records from FastAPI (<code className="text-xs bg-gray-100 px-1.5 py-0.5 rounded font-mono">GET /packets?limit=50</code>, newest first).
               </p>
             </div>
           </div>
@@ -149,21 +124,25 @@ export default function PacketHistoryViewPage() {
         <div className="bg-white rounded-2xl shadow p-6 border border-gray-100">
           <div className="flex items-center justify-between mb-4">
             <h2 className="text-lg font-semibold text-gray-900">
-              SOS Alert Records ({alerts.length})
+              Packet Transmission Records ({packets.length})
             </h2>
             <span className="text-xs text-gray-400 font-medium">
-              Source: sos_alerts DB · real emergency transmissions
+              Source: packet_metrics DB · production only
             </span>
           </div>
 
           {loading ? (
-            <p className="text-sm text-gray-400 py-8 text-center">Loading SOS history…</p>
-          ) : alerts.length === 0 ? (
+            <p className="text-sm text-gray-400 py-8 text-center">Loading packet history…</p>
+          ) : error ? (
+            <p className="text-sm text-red-500 py-8 text-center">
+              Packet records unavailable while backend connection is failing.
+            </p>
+          ) : packets.length === 0 ? (
             <div className="py-12 text-center text-gray-500">
-              <p className="font-medium text-gray-700">No SOS records available</p>
+              <p className="font-medium text-gray-700">No packet records available</p>
               <p className="text-xs text-gray-400 mt-1">
-                Records appear once an Android handset dispatches an SOS via{" "}
-                <code className="text-xs bg-gray-100 px-1 rounded">POST /sos</code>.
+                Records appear once an Android handset uploads transmission analytics via{" "}
+                <code className="text-xs bg-gray-100 px-1 rounded">POST /uploadAnalytics</code>.
               </p>
             </div>
           ) : (
@@ -171,60 +150,34 @@ export default function PacketHistoryViewPage() {
               <table className="w-full text-left text-sm">
                 <thead className="bg-slate-50 text-xs text-gray-500 uppercase border-b">
                   <tr>
+                    <th className="px-4 py-3">Record #</th>
                     <th className="px-4 py-3">Packet ID</th>
-                    <th className="px-4 py-3">Priority</th>
-                    <th className="px-4 py-3">Risk</th>
-                    <th className="px-4 py-3">
-                      <MapPin className="w-3.5 h-3.5 inline mr-1 text-gray-400" />
-                      GPS
-                    </th>
-                    <th className="px-4 py-3">
-                      <Clock className="w-3.5 h-3.5 inline mr-1 text-gray-400" />
-                      Date / Time
-                    </th>
-                    <th className="px-4 py-3 text-center">
-                      <Mic className="w-3.5 h-3.5 inline mr-1 text-gray-400" />
-                      Voice SOS
-                    </th>
+                    <th className="px-4 py-3">Status</th>
+                    <th className="px-4 py-3">Hops</th>
+                    <th className="px-4 py-3">TTL</th>
+                    <th className="px-4 py-3">Delivery Time</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-50">
-                  {alerts.map((a, idx) => (
-                    <tr key={a.message_id ? `${a.message_id}-${idx}` : `alert-${idx}`} className="hover:bg-slate-50">
-                      <td className="px-4 py-3 font-mono text-xs text-gray-800 max-w-[140px] truncate">
-                        {a.message_id ? a.message_id.substring(0, 12) : "N/A"}
+                  {packets.map((p) => (
+                    <tr key={p.id} className="hover:bg-slate-50">
+                      <td className="px-4 py-3 font-mono text-xs text-gray-500">
+                        #{p.id}
                       </td>
-                      <td className="px-4 py-3">
-                        {(a.priority ?? 1) >= 3 ? (
-                          <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-red-100 text-red-700">
-                            HIGH
-                          </span>
-                        ) : (a.priority ?? 1) === 2 ? (
-                          <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-orange-100 text-orange-700">
-                            MEDIUM
-                          </span>
-                        ) : (
-                          <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-green-100 text-green-700">
-                            LOW
-                          </span>
-                        )}
+                      <td className="px-4 py-3 font-mono text-xs text-gray-800 max-w-[200px] truncate" title={p.packet_id || ""}>
+                        {p.packet_id || "—"}
                       </td>
-                      <td className="px-4 py-3">{riskChip(a.context?.risk_level)}</td>
-                      <td className="px-4 py-3 font-mono text-xs text-gray-600 whitespace-nowrap">
-                        {formatCoordinates(a)}
+                      <td className="px-4 py-3">{statusChip(p.status)}</td>
+                      <td className="px-4 py-3 text-gray-600">
+                        {p.hop_count !== null && p.hop_count !== undefined ? p.hop_count : "—"}
                       </td>
-                      <td className="px-4 py-3 text-xs text-gray-600 whitespace-nowrap">
-                        {fmtTime(a.timestamp)}
+                      <td className="px-4 py-3 text-gray-600">
+                        {p.ttl !== null && p.ttl !== undefined && p.ttl > 0 ? p.ttl : "—"}
                       </td>
-                      <td className="px-4 py-3 text-center">
-                        {a.voice_detected ? (
-                          <span className="inline-flex items-center gap-1 text-xs font-medium text-purple-700 bg-purple-50 px-2 py-0.5 rounded-full border border-purple-200">
-                            <Mic className="w-3 h-3 text-purple-600" />
-                            Detected
-                          </span>
-                        ) : (
-                          <span className="text-gray-300 text-xs">—</span>
-                        )}
+                      <td className="px-4 py-3 text-gray-600">
+                        {p.delivery_time !== null && p.delivery_time !== undefined
+                          ? `${p.delivery_time} ms`
+                          : "Not measured"}
                       </td>
                     </tr>
                   ))}

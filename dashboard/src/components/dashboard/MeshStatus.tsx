@@ -10,31 +10,48 @@ interface PacketAnalytics {
   packet_delivery_ratio: number;
 }
 
+interface NetworkStatusSummary {
+  device_count: number;
+  total_reported_peers: number;
+}
+
 export default function MeshStatus() {
   const [analytics, setAnalytics] = useState<PacketAnalytics | null>(null);
+  const [networkStatus, setNetworkStatus] = useState<NetworkStatusSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
   useEffect(() => {
     let cancelled = false;
 
-    const fetchAnalytics = async () => {
+    const fetchStatus = async () => {
       try {
-        const res = await fetch(`${getBackendUrl()}/packet-analytics`, {
-          cache: "no-store",
-        });
-        if (!res.ok) {
-          throw new Error(`Packet analytics API returned HTTP ${res.status}`);
+        const backendUrl = getBackendUrl();
+        const [analyticsRes, netRes] = await Promise.all([
+          fetch(`${backendUrl}/packet-analytics`, { cache: "no-store" }),
+          fetch(`${backendUrl}/network-status`, { cache: "no-store" }),
+        ]);
+
+        if (!analyticsRes.ok) {
+          throw new Error(`Packet analytics API returned HTTP ${analyticsRes.status}`);
         }
-        const data: PacketAnalytics = await res.json();
+        if (!netRes.ok) {
+          throw new Error(`Network status API returned HTTP ${netRes.status}`);
+        }
+
+        const analyticsData: PacketAnalytics = await analyticsRes.json();
+        const netData: NetworkStatusSummary = await netRes.json();
+
         if (!cancelled) {
-          setAnalytics(data);
+          setAnalytics(analyticsData);
+          setNetworkStatus(netData);
           setError("");
         }
       } catch (err) {
         console.error("MeshStatus fetch error:", err);
         if (!cancelled) {
           setAnalytics(null);
+          setNetworkStatus(null);
           setError("Unable to load mesh delivery health from backend.");
         }
       } finally {
@@ -44,8 +61,8 @@ export default function MeshStatus() {
       }
     };
 
-    fetchAnalytics();
-    const interval = setInterval(fetchAnalytics, 15000);
+    fetchStatus();
+    const interval = setInterval(fetchStatus, 15000);
     return () => {
       cancelled = true;
       clearInterval(interval);
@@ -85,17 +102,33 @@ export default function MeshStatus() {
 
       <div className="space-y-4">
         <div className="flex justify-between items-center">
-          <span>Connected Nodes</span>
-          <span className="text-gray-400 font-medium">
-            Not available
-          </span>
+          <span>Reporting Devices</span>
+          {loading ? (
+            <span className="text-gray-400">...</span>
+          ) : error ? (
+            <span className="text-red-600 font-medium">Unavailable</span>
+          ) : (
+            <span className="font-semibold text-gray-700">
+              {networkStatus && networkStatus.device_count > 0
+                ? networkStatus.device_count
+                : "None reported"}
+            </span>
+          )}
         </div>
 
         <div className="flex justify-between items-center">
-          <span>Gateway Devices</span>
-          <span className="text-gray-400 font-medium">
-            Not available
-          </span>
+          <span>Reported Mesh Peers</span>
+          {loading ? (
+            <span className="text-gray-400">...</span>
+          ) : error ? (
+            <span className="text-red-600 font-medium">Unavailable</span>
+          ) : networkStatus && networkStatus.device_count > 0 ? (
+            <span className="font-semibold text-gray-700">
+              {networkStatus.total_reported_peers}
+            </span>
+          ) : (
+            <span className="text-gray-400 font-medium">Not reported</span>
+          )}
         </div>
 
         <div className="flex justify-between items-center">
@@ -112,4 +145,4 @@ export default function MeshStatus() {
       </div>
     </div>
   );
-}
+}

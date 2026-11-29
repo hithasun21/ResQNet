@@ -59,6 +59,14 @@ function getSeverity(context?: RescueContext, priority?: number): string {
   return "Low";
 }
 
+function priorityLabel(priority?: number): string {
+  if (priority === undefined || priority === null) return "—";
+  if (priority >= 3) return "P3 · High";
+  if (priority === 2) return "P2 · Med";
+  if (priority === 1) return "P1 · Low";
+  return `P${priority}`;
+}
+
 export default function AlertTable() {
   const [alerts, setAlerts] = useState<Alert[]>([]);
   const [loading, setLoading] = useState(true);
@@ -81,14 +89,18 @@ export default function AlertTable() {
         }
 
         const data: Alert[] = await response.json();
+        const ordered = [...data].sort(
+          (a, b) => (b.timestamp ?? 0) - (a.timestamp ?? 0)
+        );
 
         if (!cancelled) {
-          setAlerts(data);
+          setAlerts(ordered);
           setError("");
         }
       } catch (err) {
         console.error("AlertTable fetch error:", err);
         if (!cancelled) {
+          setAlerts([]);
           setError("Unable to load SOS alert history.");
         }
       } finally {
@@ -181,6 +193,7 @@ export default function AlertTable() {
                 <th className="pb-3">SOS ID</th>
                 <th className="pb-3">Disaster</th>
                 <th className="pb-3">Location</th>
+                <th className="pb-3">Priority</th>
                 <th className="pb-3">Severity</th>
                 <th className="pb-3">Status</th>
                 <th className="pb-3">Hops</th>
@@ -220,6 +233,10 @@ export default function AlertTable() {
 
                     <td className="py-4 text-xs text-gray-600">
                       {locationStr}
+                    </td>
+
+                    <td className="py-4 text-xs font-semibold text-gray-700">
+                      {priorityLabel(alert.priority)}
                     </td>
 
                     <td className="py-4">

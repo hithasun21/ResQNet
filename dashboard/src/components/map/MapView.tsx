@@ -168,6 +168,20 @@ function MapController({ alerts }: { alerts: Alert[] }) {
   return null;
 }
 
+function formatPopupTimestamp(ts?: number | null): string {
+  if (ts === undefined || ts === null || !Number.isFinite(ts)) return "N/A";
+  const tsMs = ts > 1e11 ? ts : ts * 1000;
+  const d = new Date(tsMs);
+  return Number.isNaN(d.getTime())
+    ? "N/A"
+    : d.toLocaleString([], {
+        month: "short",
+        day: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+      });
+}
+
 // ---------------------------------------------------------
 // Map component
 // ---------------------------------------------------------
@@ -188,9 +202,6 @@ export default function MapView() {
 
     const fetchAlerts = async () => {
       try {
-        setLoading(true);
-        setError("");
-
         const response = await fetch(`${getBackendUrl()}/alerts`, {
           cache: "no-store",
         });
@@ -203,15 +214,15 @@ export default function MapView() {
 
         const data: Alert[] = await response.json();
 
-        console.log("SOS alerts received by map:", data);
-
         if (!cancelled) {
           setAlerts(data);
+          setError("");
         }
       } catch (err) {
         console.error("Map alerts error:", err);
 
         if (!cancelled) {
+          setAlerts([]);
           setError("Unable to load SOS locations.");
         }
       } finally {
@@ -325,6 +336,11 @@ export default function MapView() {
                   <div>
                     <span className="font-semibold text-gray-700">Location:</span>{" "}
                     {latitude.toFixed(4)}, {longitude.toFixed(4)}
+                  </div>
+
+                  <div>
+                    <span className="font-semibold text-gray-700">Time:</span>{" "}
+                    {formatPopupTimestamp(alert.timestamp)}
                   </div>
 
                   {alert.voice_detected && (

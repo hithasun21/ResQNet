@@ -26,10 +26,13 @@ interface ActivityEntry {
 }
 
 function formatAlertTime(ts: number): string {
+  if (!Number.isFinite(ts)) return "Unknown time";
   const tsMs = ts > 1e11 ? ts : ts * 1000;
   const d = new Date(tsMs);
   if (Number.isNaN(d.getTime())) return "Unknown time";
-  return d.toLocaleTimeString([], {
+  return d.toLocaleString([], {
+    month: "short",
+    day: "numeric",
     hour: "2-digit",
     minute: "2-digit",
     second: "2-digit",
@@ -62,7 +65,7 @@ export default function ActivityFeed() {
         .map((a) => ({
           key: `alert-${a.message_id}`,
           icon: "🆘",
-          text: `${a.disaster_type} SOS (${a.message_id.slice(0, 8)} • Hop ${a.hop_count})`,
+          text: `${a.disaster_type} SOS (${(a.message_id || "").slice(0, 8)} • Hop ${a.hop_count})`,
           meta: formatAlertTime(a.timestamp),
           borderClass: "border-red-500",
         }));
@@ -70,7 +73,7 @@ export default function ActivityFeed() {
       const packetEntries: ActivityEntry[] = packets.slice(0, 5).map((p) => ({
         key: `pkt-${p.id}`,
         icon: "📦",
-        text: `Packet ${p.packet_id.slice(0, 8)} — ${p.status}`,
+        text: `Packet ${(p.packet_id || "").slice(0, 8)} — ${p.status}`,
         meta: `Record #${p.id} • Hop ${p.hop_count}`,
         borderClass: "border-blue-500",
       }));
@@ -79,6 +82,7 @@ export default function ActivityFeed() {
       setError("");
     } catch (err) {
       console.error("ActivityFeed fetch error:", err);
+      setEntries([]);
       setError("Unable to load live activity from backend.");
     } finally {
       setLoading(false);

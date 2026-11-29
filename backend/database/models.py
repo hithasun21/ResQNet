@@ -69,4 +69,15 @@ class SOSContext(Base):
 
     safe_zone_distance_km = Column(Float)
 
-    recommended_action = Column(String)
+    recommended_action = Column(String)
+
+
+class DeviceTelemetry(Base):
+    __tablename__ = "device_telemetry"
+
+    device_id = Column(String, primary_key=True, index=True)
+    peer_count = Column(Integer, nullable=False, default=0)
+    packets_sent = Column(Integer, nullable=False, default=0)
+    packets_dropped = Column(Integer, nullable=False, default=0)
+    avg_reliability = Column(Float, nullable=False, default=0.0)
+    last_sync_timestamp = Column(Integer, nullable=False)

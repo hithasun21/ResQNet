@@ -7,7 +7,7 @@ from typing import Optional
 
 import json
 from database.db import engine, SessionLocal
-from database.models import SOSData, PacketMetrics, SOSContext
+from database.models import SOSData, PacketMetrics, SOSContext, DeviceTelemetry
 import warnings
 import services.context_analyzer as context_analyzer
 import services.triage_rank as triage_rank
@@ -32,6 +32,7 @@ from routers.live_packets import router as live_packet_router
 SOSData.metadata.create_all(bind=engine)
 PacketMetrics.metadata.create_all(bind=engine)
 SOSContext.metadata.create_all(bind=engine)
+DeviceTelemetry.metadata.create_all(bind=engine)
 
 
 # ---------------------------------------------------------
@@ -374,7 +375,11 @@ def get_alerts(sort: Optional[str] = None, order: Optional[str] = None):
 
     try:
 
-        alerts = db.query(SOSData).all()
+        alerts = (
+            db.query(SOSData)
+            .order_by(SOSData.timestamp.desc(), SOSData.id.desc())
+            .all()
+        )
         contexts = {c.message_id: c for c in db.query(SOSContext).all()}
 
         # Per-request memoization: many alerts share identical

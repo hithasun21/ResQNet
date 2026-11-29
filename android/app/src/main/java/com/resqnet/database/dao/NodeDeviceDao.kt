@@ -12,6 +12,9 @@ interface NodeDeviceDao {
     @Query("SELECT * FROM node_devices ORDER BY lastSeenTimestamp DESC")
     fun observeAll(): Flow<List<NodeDeviceEntity>>
 
+    @Query("SELECT * FROM node_devices")
+    suspend fun getAll(): List<NodeDeviceEntity>
+
     @Query("SELECT * FROM node_devices WHERE isGateway = 1 LIMIT 1")
     suspend fun getGatewayNode(): NodeDeviceEntity?
 

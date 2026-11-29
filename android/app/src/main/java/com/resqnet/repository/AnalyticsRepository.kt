@@ -34,14 +34,21 @@ class AnalyticsRepository(
             )
         }
 
+        val nodes = nodeDao.getAll()
+        val avgRel = if (nodes.isNotEmpty()) {
+            nodes.map { it.reliabilityScore }.average().toFloat()
+        } else {
+            0f
+        }
+
         val request = AnalyticsUploadRequest(
             deviceId = deviceId,
             logs = dtoLogs,
             meshStats = MeshStatsDto(
-                peerCount = 0,
+                peerCount = nodes.size,
                 packetsSent = logs.count { it.eventType == "SENT" },
                 packetsDropped = logs.count { it.eventType == "DROPPED" },
-                avgReliability = 0.8f
+                avgReliability = avgRel
             )
         )
 

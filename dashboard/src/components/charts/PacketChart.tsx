@@ -112,9 +112,13 @@ export default function PacketChart() {
   return (
     <div className="bg-white rounded-xl shadow-md p-6">
 
-      <h2 className="text-xl font-semibold mb-6">
+      <h2 className="text-xl font-semibold mb-1">
         Packet Activity
       </h2>
+      <p className="text-xs text-gray-400 mb-6">
+        Final delivery outcomes (SUCCESS + DROPPED) from{" "}
+        <code className="bg-slate-100 px-1 rounded">GET /packet-analytics</code>
+      </p>
 
       <ResponsiveContainer width="100%" height={300}>
         <BarChart data={chartData}>
