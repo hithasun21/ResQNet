@@ -27,3 +27,8 @@ backend/phase5_backend_results.json
 Thumbs.db
 .idea/
 .vscode/
+# Runtime database
+backend/disaster.db
+*.db-journal
+*.db-shm
+*.db-wal

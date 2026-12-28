@@ -16,7 +16,6 @@ import androidx.core.content.ContextCompat
 import com.resqnet.R
 import com.resqnet.models.MeshPacket
 import com.resqnet.services.MeshCommunicationService
-import com.resqnet.services.VoiceMonitoringService
 import com.resqnet.ui.main.MainActivity
 import java.util.Collections
 import java.util.Locale
@@ -42,15 +41,6 @@ object NotificationHelper {
                 description = "Mesh network communication status"
             }
             manager.createNotificationChannel(meshChannel)
-
-            val voiceChannel = NotificationChannel(
-                VoiceMonitoringService.CHANNEL_ID,
-                "ResQNet Voice SOS",
-                NotificationManager.IMPORTANCE_LOW
-            ).apply {
-                description = "Voice emergency monitoring status"
-            }
-            manager.createNotificationChannel(voiceChannel)
 
             val incomingSosChannel = NotificationChannel(
                 CHANNEL_INCOMING_SOS_ID,
@@ -116,26 +106,13 @@ object NotificationHelper {
         )
 
         try {
-            val originLabel = when {
-                packet.originDeviceId.isNotEmpty() -> packet.originDeviceId
-                packet.deviceId.isNotEmpty() -> packet.deviceId
-                else -> "Nearby Device"
-            }
-
-            val summaryText = "SOS received from $originLabel • Hop: ${packet.hopCount}"
-
-            val detailText = buildString {
-                append("Emergency SOS alert from $originLabel\n")
+            val bodyText = buildString {
                 append("Disaster: ${packet.disasterType}")
-                if (packet.voiceDetected) {
-                    append(" • Voice Distress: Yes")
-                }
-                append(" • Hop: ${packet.hopCount}")
                 if (packet.latitude != 0.0 || packet.longitude != 0.0) {
                     append(
                         String.format(
                             Locale.US,
-                            "\nCoordinates: %.5f, %.5f",
+                            "\nLocation: %.5f, %.5f",
                             packet.latitude,
                             packet.longitude
                         )
@@ -160,9 +137,9 @@ object NotificationHelper {
 
             val notification = NotificationCompat.Builder(context, CHANNEL_INCOMING_SOS_ID)
                 .setSmallIcon(R.drawable.ic_notification)
-                .setContentTitle("🚨 Incoming SOS Alert")
-                .setContentText(summaryText)
-                .setStyle(NotificationCompat.BigTextStyle().bigText(detailText))
+                .setContentTitle("Incoming SOS Alert")
+                .setContentText(bodyText)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(bodyText))
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setCategory(NotificationCompat.CATEGORY_ALARM)
                 .setAutoCancel(true)

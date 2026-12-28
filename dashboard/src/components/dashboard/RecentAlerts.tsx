@@ -207,7 +207,7 @@ export default function RecentAlerts() {
             : data;
 
         if (!cancelled) {
-          setAlerts(ordered);
+          setAlerts(ordered.slice(0, 10));
           setError("");
         }
       } catch (err) {

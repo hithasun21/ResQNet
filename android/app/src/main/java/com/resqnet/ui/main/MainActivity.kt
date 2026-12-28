@@ -11,7 +11,6 @@ import com.resqnet.R
 import com.resqnet.ResQNetApplication
 import com.resqnet.databinding.ActivityMainBinding
 import com.resqnet.services.MeshCommunicationService
-import com.resqnet.services.VoiceMonitoringService
 import com.resqnet.ui.emergency.EmergencySOSFragment
 import com.resqnet.ui.mesh.MeshMonitorFragment
 import com.resqnet.ui.settings.SettingsFragment
@@ -32,17 +31,6 @@ class MainActivity : AppCompatActivity() {
 
         WorkManagerScheduler.scheduleAll(this)
         startMeshService()
-
-        // Start voice service only when enabled by the user (Settings toggle: voice_monitoring).
-        // Default is true (enabled). Users can disable in Settings to silence microphone access.
-        val prefs = getSharedPreferences("resqnet_settings", MODE_PRIVATE)
-        val voiceEnabled = prefs.getBoolean("voice_monitoring", true)
-        if (voiceEnabled) {
-            android.util.Log.i("ResQNet-VoiceSOS", "Voice monitoring enabled in settings — starting VoiceMonitoringService")
-            startVoiceService()
-        } else {
-            android.util.Log.i("ResQNet-VoiceSOS", "Voice monitoring disabled in settings — VoiceMonitoringService not started")
-        }
 
         if (savedInstanceState == null) {
             val navigateTo = intent?.getStringExtra("extra_navigate_to")
@@ -83,15 +71,6 @@ class MainActivity : AppCompatActivity() {
     private fun startMeshService() {
         val intent = Intent(this, MeshCommunicationService::class.java)
         ContextCompat.startForegroundService(this, intent)
-    }
-
-    private fun startVoiceService() {
-        val intent = Intent(this, VoiceMonitoringService::class.java)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            startForegroundService(intent)
-        } else {
-            startService(intent)
-        }
     }
 }
 

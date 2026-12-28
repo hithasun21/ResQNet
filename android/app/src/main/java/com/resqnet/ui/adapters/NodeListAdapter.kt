@@ -19,7 +19,6 @@ class NodeListAdapter : ListAdapter<NodeDeviceEntity, NodeListAdapter.VH>(DIFF) 
     class VH(private val binding: ItemNodeBinding) : RecyclerView.ViewHolder(binding.root) {
         fun bind(node: NodeDeviceEntity) {
             binding.tvNodeName.text = node.deviceName.ifEmpty { node.deviceId }
-            binding.tvNodeMeta.text = "Signal: ${node.signalStrength}% | Reliability: ${"%.2f".format(node.reliabilityScore)}"
             binding.tvGateway.text = if (node.isGateway) "GATEWAY" else "PEER"
         }
     }

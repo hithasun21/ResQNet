@@ -11,17 +11,9 @@
         android:orientation="vertical">
 
         <com.google.android.material.switchmaterial.SwitchMaterial
-            android:id="@+id/switchVoice"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="Voice SOS Detection"
-            android:textColor="@color/text_primary" />
-
-        <com.google.android.material.switchmaterial.SwitchMaterial
             android:id="@+id/switchSilent"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
             android:text="Silent Emergency Mode"
             android:textColor="@color/text_primary" />
 

@@ -11,7 +11,7 @@
         android:padding="12dp">
 
         <TextView android:id="@+id/tvNodeName" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textColor="@color/text_primary" android:textStyle="bold" />
-        <TextView android:id="@+id/tvNodeMeta" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textColor="@color/text_secondary" />
+        <TextView android:id="@+id/tvNodeMeta" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textColor="@color/text_secondary" android:visibility="gone" />
         <TextView android:id="@+id/tvGateway" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textColor="@color/status_green" />
     </LinearLayout>
 </com.google.android.material.card.MaterialCardView>

@@ -43,14 +43,17 @@ class SOSRepository(
         sosDao.observeById(messageId)
 
     suspend fun markSentMeshIfPending(messageId: String) {
+        android.util.Log.i("ResQNet-SOS", "SOS_STATUS_UPDATED: messageId=$messageId status=SENT_MESH")
         sosDao.markSentMeshIfPending(messageId)
     }
 
     suspend fun markAcknowledged(messageId: String) {
+        android.util.Log.i("ResQNet-SOS", "SOS_STATUS_UPDATED: messageId=$messageId status=ACKNOWLEDGED")
         sosDao.markAcknowledged(messageId)
     }
 
     suspend fun markFailedIfUnacknowledged(messageId: String) {
+        android.util.Log.w("ResQNet-SOS", "SOS_STATUS_UPDATED: messageId=$messageId status=FAILED")
         sosDao.markFailedIfUnacknowledged(messageId)
     }
 
@@ -169,6 +172,7 @@ class SOSRepository(
 
             if (response.isSuccessful && body?.success == true) {
 
+                android.util.Log.i("ResQNet-SOS", "SOS_CLOUD_SYNC_SUCCESS: messageId=${packet.messageId} status=SENT_CLOUD")
                 updateTransmissionStatus(
                     packet.messageId,
                     "SENT_CLOUD"
@@ -196,6 +200,8 @@ class SOSRepository(
                     "Cloud sync rejected: ${body?.message ?: "success=false"}"
                 }
 
+                android.util.Log.w("ResQNet-SOS", "SOS_CLOUD_SYNC_FAILED: messageId=${packet.messageId} reason=$reason")
+
                 logEvent(
                     packet.messageId,
                     "DROPPED",
@@ -213,6 +219,7 @@ class SOSRepository(
 
         } catch (e: Exception) {
 
+            android.util.Log.e("ResQNet-SOS", "SOS_CLOUD_SYNC_EXCEPTION: messageId=${packet.messageId}: ${e.message}", e)
             logEvent(
                 packet.messageId,
                 "DROPPED",

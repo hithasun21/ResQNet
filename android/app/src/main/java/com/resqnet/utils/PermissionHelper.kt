@@ -21,7 +21,6 @@ class PermissionHelper(private val activity: ComponentActivity) {
             add(Manifest.permission.BLUETOOTH_CONNECT)
             add(Manifest.permission.BLUETOOTH_SCAN)
         }
-        add(Manifest.permission.RECORD_AUDIO)
         add(Manifest.permission.ACCESS_WIFI_STATE)
         add(Manifest.permission.CHANGE_WIFI_STATE)
     }.toTypedArray()

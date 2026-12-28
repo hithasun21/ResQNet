@@ -146,7 +146,7 @@ class MeshRepository(
 
     init {
         socketManager.onPeerConnected = { peerHost ->
-            Log.i("ResQNet-MeshSOS", "DTN_FLUSH_TRIGGERED: peer connected ($peerHost), immediately flushing DTN queue")
+            Log.i("ResQNet-Mesh", "DTN_FLUSH_TRIGGERED: TCP peer connected ($peerHost), flushing DTN queue")
             CoroutineScope(Dispatchers.IO).launch {
                 dtnQueueManager.processRetryBatch()
             }
@@ -238,8 +238,8 @@ class MeshRepository(
                 }
 
                 Log.i(
-                    "ResQNet-MeshSOS",
-                    "INCOMING_SOS_DETECTED: Valid new SOS packet from ${packet.originDeviceId.ifEmpty { packet.deviceId }}: id=${packet.messageId}, hop=${packet.hopCount}"
+                    "ResQNet-SOS",
+                    "SOS_PACKET_RECEIVED: from=$peerHost id=${packet.messageId} origin=${packet.originDeviceId.ifEmpty { packet.deviceId }} hop=${packet.hopCount} ttl=${packet.ttl}"
                 )
 
                 // Display incoming emergency SOS notification popup on Phone B
@@ -278,7 +278,7 @@ class MeshRepository(
                         try {
                             AnalyticsRepository(appContext, database).uploadUnsyncedAnalytics()
                         } catch (_: Exception) {}
-                        Log.i("ResQNet-MeshSOS", "GATEWAY_CLOUD_SYNC_SUCCESS: for SOS ${relayedPacket.messageId} (hop ${relayedPacket.hopCount})")
+                        Log.i("ResQNet-SOS", "GATEWAY_CLOUD_SYNC_SUCCESS: SOS ${relayedPacket.messageId} persisted by FastAPI (hop=${relayedPacket.hopCount})")
                         sendDeliveryAck(relayedPacket)
                     } else {
                         Log.w("ResQNet-MeshSOS", "Gateway cloud sync failed. Enqueuing for DTN retry.")
@@ -330,7 +330,7 @@ class MeshRepository(
                         packet.hopCount
                     )
                     Log.i(
-                        "ResQNet-MeshSOS",
+                        "ResQNet-SOS",
                         "SOS_ACK_RECEIVED: origin confirmed cloud delivery for SOS $ackForId via $peerHost (ackId=${packet.messageId})"
                     )
                     return
@@ -407,9 +407,9 @@ class MeshRepository(
                 "Mesh transmission success",
                 packet.hopCount
             )
-            Log.i("ResQNet-MeshSOS", "broadcastSOS: packet ${packet.messageId} successfully transmitted via mesh")
+            Log.i("ResQNet-Mesh", "SOS_MESH_SENT: packet=${packet.messageId} transmitted via TCP mesh")
         } else {
-            Log.d("ResQNet-MeshSOS", "broadcastSOS: packet ${packet.messageId} could not be transmitted (peers empty or failed), remains in DTN queue")
+            Log.d("ResQNet-Mesh", "SOS_MESH_DEFERRED: packet=${packet.messageId} not transmitted (no connected peers), remains in DTN queue")
         }
 
         return sent
@@ -458,10 +458,10 @@ class MeshRepository(
         val sent = socketManager.broadcastPacket(ackPacket)
         if (sent) {
             logPacket(sosPacket.messageId, "ACK_SENT", "ACK sent to mesh for $targetOrigin", 0)
-            Log.i("ResQNet-MeshSOS", "ACK_SENT: delivery ACK ${ackPacket.messageId} sent for SOS ${sosPacket.messageId} -> $targetOrigin")
+            Log.i("ResQNet-SOS", "ACK_SENT: delivery ACK ${ackPacket.messageId} sent for SOS ${sosPacket.messageId} -> $targetOrigin")
         } else {
             logPacket(sosPacket.messageId, "ACK_QUEUED", "ACK queued in DTN for $targetOrigin", 0)
-            Log.i("ResQNet-MeshSOS", "ACK_QUEUED: no peer reachable, enqueueing ACK ${ackPacket.messageId} for SOS ${sosPacket.messageId}")
+            Log.i("ResQNet-SOS", "ACK_QUEUED: no peer reachable, enqueueing ACK ${ackPacket.messageId} for SOS ${sosPacket.messageId}")
             dtnQueueManager.enqueue(ackPacket)
         }
     }
@@ -469,24 +469,29 @@ class MeshRepository(
     private fun handleWifiConnection(
         info: WifiP2pInfo
     ) {
-
         if (!info.groupFormed) {
-            Log.d("ResQNet-MeshSOS", "handleWifiConnection: groupFormed is false")
+            Log.d("ResQNet-Mesh", "handleWifiConnection: groupFormed=false")
             return
         }
+
+        val goIp = info.groupOwnerAddress?.hostAddress
+        Log.i(
+            "ResQNet-Mesh",
+            "WIFI_P2P_GROUP_READY: isGroupOwner=${info.isGroupOwner}, groupOwnerIp=$goIp"
+        )
 
         socketManager.startServer()
 
         if (!info.isGroupOwner) {
-            val host =
-                info.groupOwnerAddress
-                    ?.hostAddress
-                    ?: return
+            if (goIp.isNullOrBlank()) {
+                Log.w("ResQNet-Mesh", "WIFI_P2P_CLIENT_NO_GO_IP: groupOwnerAddress is null")
+                return
+            }
 
-            Log.i("ResQNet-MeshSOS", "handleWifiConnection: Client mode, connecting to Group Owner at $host:8988")
-            socketManager.connectToHost(host)
+            Log.i("ResQNet-Mesh", "WIFI_P2P_CLIENT_CONNECTING: connecting TCP client to Group Owner $goIp:${MeshSocketManager.SOCKET_PORT}")
+            socketManager.connectToHost(goIp)
         } else {
-            Log.i("ResQNet-MeshSOS", "handleWifiConnection: Group Owner mode, ServerSocket listening on 8988, awaiting client connections")
+            Log.i("ResQNet-Mesh", "WIFI_P2P_GO_LISTENING: Group Owner ServerSocket listening on port ${MeshSocketManager.SOCKET_PORT}")
         }
     }
 

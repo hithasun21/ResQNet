@@ -119,13 +119,6 @@ export default function GatewayStatus() {
         </div>
 
         <div className="flex justify-between items-center">
-          <span>Internet Speed</span>
-          <span className="text-gray-400 font-medium">
-            Not measured
-          </span>
-        </div>
-
-        <div className="flex justify-between items-center">
           <span>Last Analytics Sync</span>
           <span className="font-semibold text-gray-700">
             {isOnline === null

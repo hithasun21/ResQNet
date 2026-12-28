@@ -44,8 +44,8 @@ class DtnQueueManager(
         val expiry = now + forwardingEngine.packetExpiryMs(priority)
 
         android.util.Log.i(
-            "ResQNet-MeshSOS",
-            "DTN_ENQUEUED: packet ${packet.messageId} (priority=${packet.priority}, ttl=${packet.ttl}, expires in ${expiry - now}ms)"
+            "ResQNet-DTN",
+            "DTN_ENQUEUED: packet=${packet.messageId} type=${packet.packetType} priority=${packet.priority} ttl=${packet.ttl} expiresInMs=${expiry - now}"
         )
 
         pendingQueueDao.enqueue(
@@ -86,6 +86,13 @@ class DtnQueueManager(
             limit = 20
         )
 
+        if (ready.isNotEmpty()) {
+            android.util.Log.i(
+                "ResQNet-DTN",
+                "DTN_RETRY_BATCH_START: readyCount=${ready.size}, hasInternet=${hasInternet()}, hasConnectedPeers=${socketManager.hasConnectedPeers()}"
+            )
+        }
+
         var sent = 0
 
         for (entry in ready) {
@@ -121,8 +128,8 @@ class DtnQueueManager(
                 if (cloudSuccess) {
 
                     android.util.Log.i(
-                        "ResQNet-MeshSOS",
-                        "DTN_DELIVERED: packet ${entry.messageId} marked DELIVERED via cloud"
+                        "ResQNet-DTN",
+                        "DTN_DELIVERED: packet=${entry.messageId} delivered via cloud"
                     )
 
                     pendingQueueDao.markDelivered(
@@ -152,8 +159,8 @@ class DtnQueueManager(
             if (meshSuccess) {
 
                 android.util.Log.i(
-                    "ResQNet-MeshSOS",
-                    "DTN_DELIVERED: packet ${entry.messageId} marked DELIVERED via mesh broadcast"
+                    "ResQNet-DTN",
+                    "DTN_DELIVERED: packet=${entry.messageId} transmitted via mesh broadcast"
                 )
 
                 pendingQueueDao.markDelivered(
@@ -195,8 +202,8 @@ class DtnQueueManager(
                     }
 
                 android.util.Log.i(
-                    "ResQNet-MeshSOS",
-                    "DTN_RETRY: packet ${entry.messageId} attempt #${entry.retryCount + 1}, status=$status, next retry in ${nextRetry - now}ms"
+                    "ResQNet-DTN",
+                    "DTN_RETRY_SCHEDULED: packet=${entry.messageId} attempt=#${entry.retryCount + 1} status=$status nextRetryInMs=${nextRetry - now}"
                 )
 
                 pendingQueueDao.updateRetry(

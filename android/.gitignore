@@ -12,3 +12,8 @@ app/build
 *.ap_
 *.aab
 google-services.json
+# Runtime database
+backend/disaster.db
+*.db-journal
+*.db-shm
+*.db-wal

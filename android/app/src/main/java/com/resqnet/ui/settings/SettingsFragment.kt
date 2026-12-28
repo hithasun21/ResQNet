@@ -33,9 +33,6 @@ class SettingsFragment : Fragment() {
             0
         )
 
-        binding.switchVoice.isChecked =
-            prefs.getBoolean("voice_monitoring", true)
-
         binding.switchSilent.isChecked =
             prefs.getBoolean("silent_sos", false)
 
@@ -58,10 +55,6 @@ class SettingsFragment : Fragment() {
             }
 
             prefs.edit()
-                .putBoolean(
-                    "voice_monitoring",
-                    binding.switchVoice.isChecked
-                )
                 .putBoolean(
                     "silent_sos",
                     binding.switchSilent.isChecked
