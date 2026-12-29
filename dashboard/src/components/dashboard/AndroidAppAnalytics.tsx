@@ -24,7 +24,7 @@ export default function AndroidAppAnalytics() {
               </span>
             </div>
             <p className="text-sm text-gray-500 mt-1 max-w-2xl">
-              Operational diagnostics and network telemetry migrated from the Android handset — drill down into Packet Logs, SOS Packet History, and Android Mesh Network state.
+              Operational diagnostics and network telemetry migrated from the Android handset — drill down into Packet Logs and SOS Packet History.
             </p>
           </div>
         </div>

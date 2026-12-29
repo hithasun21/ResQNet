@@ -80,4 +80,13 @@ class DeviceTelemetry(Base):
     packets_sent = Column(Integer, nullable=False, default=0)
     packets_dropped = Column(Integer, nullable=False, default=0)
     avg_reliability = Column(Float, nullable=False, default=0.0)
-    last_sync_timestamp = Column(Integer, nullable=False)
+    last_sync_timestamp = Column(Integer, nullable=False)
+
+
+class ProcessedAnalyticsEvent(Base):
+    __tablename__ = "processed_analytics_events"
+
+    id = Column(Integer, primary_key=True, index=True)
+    event_key = Column(String, unique=True, index=True, nullable=False)
+    device_id = Column(String, index=True, nullable=False)
+    created_at_ms = Column(Integer, nullable=False)

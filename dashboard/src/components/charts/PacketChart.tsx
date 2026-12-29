@@ -3,8 +3,8 @@
 import { useEffect, useState } from "react";
 import { getBackendUrl } from "@/lib/api";
 import {
-  BarChart,
-  Bar,
+  LineChart,
+  Line,
   XAxis,
   YAxis,
   Tooltip,
@@ -20,8 +20,23 @@ interface PacketAnalytics {
   packet_drop_ratio: number;
 }
 
+interface DeliverySeriesPoint {
+  bucket: string;
+  label: string;
+  timestamp_ms: number;
+  delivered_packets: number;
+}
+
+interface PacketDeliverySeriesResponse {
+  granularity: "hour" | "day";
+  total_delivered: number;
+  series: DeliverySeriesPoint[];
+}
+
 export default function PacketChart() {
   const [analytics, setAnalytics] = useState<PacketAnalytics | null>(null);
+  const [series, setSeries] = useState<DeliverySeriesPoint[]>([]);
+  const [granularity, setGranularity] = useState<"hour" | "day">("day");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
@@ -30,25 +45,33 @@ export default function PacketChart() {
 
     const fetchPacketAnalytics = async () => {
       try {
-        const response = await fetch(
-          `${getBackendUrl()}/packet-analytics`,
-          { cache: "no-store" }
-        );
+        const backendUrl = getBackendUrl();
+        const [analyticsRes, seriesRes] = await Promise.all([
+          fetch(`${backendUrl}/packet-analytics`, { cache: "no-store" }),
+          fetch(`${backendUrl}/packet-delivery-series`, { cache: "no-store" }),
+        ]);
 
-        if (!response.ok) {
-          throw new Error(`Failed to fetch packet analytics (HTTP ${response.status})`);
+        if (!analyticsRes.ok) {
+          throw new Error(`Failed to fetch packet analytics (HTTP ${analyticsRes.status})`);
+        }
+        if (!seriesRes.ok) {
+          throw new Error(`Failed to fetch delivery series (HTTP ${seriesRes.status})`);
         }
 
-        const data: PacketAnalytics = await response.json();
+        const data: PacketAnalytics = await analyticsRes.json();
+        const seriesData: PacketDeliverySeriesResponse = await seriesRes.json();
 
         if (!cancelled) {
           setAnalytics(data);
+          setSeries(seriesData.series ?? []);
+          setGranularity(seriesData.granularity ?? "day");
           setError("");
         }
       } catch (err) {
         console.error("Packet analytics error:", err);
         if (!cancelled) {
           setAnalytics(null);
+          setSeries([]);
           setError("Unable to load packet analytics.");
         }
       } finally {
@@ -70,7 +93,7 @@ export default function PacketChart() {
     return (
       <div className="bg-white rounded-xl shadow-md p-6">
         <h2 className="text-xl font-semibold mb-4">
-          Packet Activity
+          Delivered Packets Over Time
         </h2>
 
         <p className="text-gray-500">
@@ -84,7 +107,7 @@ export default function PacketChart() {
     return (
       <div className="bg-white rounded-xl shadow-md p-6">
         <h2 className="text-xl font-semibold mb-4">
-          Packet Activity
+          Delivered Packets Over Time
         </h2>
 
         <p className="text-red-500">
@@ -94,51 +117,61 @@ export default function PacketChart() {
     );
   }
 
-  const chartData = [
-    {
-      name: "Total",
-      packets: analytics.total_packets,
-    },
-    {
-      name: "Delivered",
-      packets: analytics.delivered_packets,
-    },
-    {
-      name: "Dropped",
-      packets: analytics.dropped_packets,
-    },
-  ];
-
   return (
     <div className="bg-white rounded-xl shadow-md p-6">
 
       <h2 className="text-xl font-semibold mb-1">
-        Packet Activity
+        Delivered Packets Over Time
       </h2>
       <p className="text-xs text-gray-400 mb-6">
-        Final delivery outcomes (SUCCESS + DROPPED) from{" "}
-        <code className="bg-slate-100 px-1 rounded">GET /packet-analytics</code>
+        Genuine delivered packets (<code className="bg-slate-100 px-1 rounded">status = SUCCESS</code>, excluding simulated rows) aggregated by {granularity === "hour" ? "hour" : "day"}
       </p>
 
-      <ResponsiveContainer width="100%" height={300}>
-        <BarChart data={chartData}>
+      {series.length === 0 ? (
+        <div className="h-[300px] flex items-center justify-center bg-slate-50 rounded-lg text-gray-500 text-sm">
+          No delivered packet records available yet.
+        </div>
+      ) : (
+        <ResponsiveContainer width="100%" height={300}>
+          <LineChart data={series} margin={{ top: 10, right: 20, left: 0, bottom: 10 }}>
 
-          <CartesianGrid strokeDasharray="3 3" />
+            <CartesianGrid strokeDasharray="3 3" />
 
-          <XAxis dataKey="name" />
+            <XAxis
+              dataKey="label"
+              tick={{ fontSize: 12 }}
+              minTickGap={20}
+            />
 
-          <YAxis />
+            <YAxis
+              allowDecimals={false}
+              tick={{ fontSize: 12 }}
+              label={{
+                value: "Delivered Packets",
+                angle: -90,
+                position: "insideLeft",
+                style: { fontSize: 12, fill: "#6b7280" },
+              }}
+            />
 
-          <Tooltip />
+            <Tooltip
+              formatter={(value) => [value, "Delivered Packets"]}
+              labelFormatter={(label) => `Time: ${label}`}
+            />
 
-          <Bar
-            dataKey="packets"
-            fill="#2563eb"
-            radius={[6, 6, 0, 0]}
-          />
+            <Line
+              type="monotone"
+              dataKey="delivered_packets"
+              name="Delivered Packets"
+              stroke="#16a34a"
+              strokeWidth={2.5}
+              dot={{ r: 4, fill: "#16a34a" }}
+              activeDot={{ r: 6 }}
+            />
 
-        </BarChart>
-      </ResponsiveContainer>
+          </LineChart>
+        </ResponsiveContainer>
+      )}
 
       <div className="grid grid-cols-2 gap-4 mt-6">
 

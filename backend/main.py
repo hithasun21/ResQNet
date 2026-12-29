@@ -7,7 +7,7 @@ from typing import Optional
 
 import json
 from database.db import engine, SessionLocal
-from database.models import SOSData, PacketMetrics, SOSContext, DeviceTelemetry
+from database.models import SOSData, PacketMetrics, SOSContext, DeviceTelemetry, ProcessedAnalyticsEvent
 import warnings
 import services.context_analyzer as context_analyzer
 import services.triage_rank as triage_rank
@@ -33,6 +33,7 @@ SOSData.metadata.create_all(bind=engine)
 PacketMetrics.metadata.create_all(bind=engine)
 SOSContext.metadata.create_all(bind=engine)
 DeviceTelemetry.metadata.create_all(bind=engine)
+ProcessedAnalyticsEvent.metadata.create_all(bind=engine)
 
 
 # ---------------------------------------------------------

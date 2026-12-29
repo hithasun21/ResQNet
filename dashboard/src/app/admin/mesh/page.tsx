@@ -1,6 +1,5 @@
 import MainLayout from "@/components/layout/MainLayout";
 import MeshOverview from "@/components/mesh/MeshOverview";
-import MeshTopology from "@/components/mesh/MeshTopology";
 import NodeTable from "@/components/mesh/NodeTable";
 
 export default function AdminMeshPage() {
@@ -22,9 +21,6 @@ export default function AdminMeshPage() {
 
         {/* Mesh Overview */}
         <MeshOverview />
-
-        {/* Network Topology */}
-        <MeshTopology />
 
         {/* Connected Nodes */}
         <NodeTable />

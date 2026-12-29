@@ -6,7 +6,6 @@ import {
   ArrowLeft,
   PackageSearch,
   History,
-  Wifi,
   Smartphone,
   ArrowRight,
 } from "lucide-react";
@@ -41,8 +40,8 @@ export default function AndroidAnalyticsHubPage() {
           </div>
         </div>
 
-        {/* Three Drill-Down Cards */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+        {/* Two Drill-Down Cards */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
           {/* Card 1: Packet Logs */}
           <Link
             href="/admin/android-analytics/logs"
@@ -89,31 +88,6 @@ export default function AndroidAnalyticsHubPage() {
 
             <div className="mt-6 pt-4 border-t border-gray-50 flex items-center justify-between text-sm font-semibold text-purple-600">
               <span>View Packet History</span>
-              <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
-            </div>
-          </Link>
-
-          {/* Card 3: Android Mesh Network */}
-          <Link
-            href="/admin/android-analytics/mesh"
-            className="group bg-white rounded-2xl shadow p-6 hover:shadow-lg hover:-translate-y-1 transition-all border border-gray-100 hover:border-teal-200 flex flex-col justify-between"
-          >
-            <div>
-              <div className="w-12 h-12 rounded-xl bg-teal-50 flex items-center justify-center mb-4 group-hover:bg-teal-100 transition-colors">
-                <Wifi className="w-6 h-6 text-teal-600" />
-              </div>
-
-              <h2 className="text-xl font-bold text-gray-900 group-hover:text-teal-600 transition-colors">
-                Android Mesh Network
-              </h2>
-
-              <p className="text-sm text-gray-500 mt-2 leading-relaxed">
-                Inspect handset mesh state, Wi-Fi Direct peer discovery, gateway designation, and discovered peer nodes from the Android Mesh tab.
-              </p>
-            </div>
-
-            <div className="mt-6 pt-4 border-t border-gray-50 flex items-center justify-between text-sm font-semibold text-teal-600">
-              <span>View Android Mesh</span>
               <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
             </div>
           </Link>

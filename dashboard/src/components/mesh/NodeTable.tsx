@@ -137,7 +137,10 @@ export default function NodeTable() {
                   </td>
                   <td className="py-3 text-gray-700">{d.peer_count}</td>
                   <td className="py-3 text-gray-700">
-                    {d.packets_sent} / {d.packets_dropped}
+                    {d.packets_sent !== null && d.packets_sent !== undefined &&
+                    d.packets_dropped !== null && d.packets_dropped !== undefined
+                      ? `${d.packets_sent} / ${d.packets_dropped}`
+                      : "Not reported"}
                   </td>
                   <td className="py-3 text-gray-700">
                     {Number.isFinite(d.avg_reliability)
